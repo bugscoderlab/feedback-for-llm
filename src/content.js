@@ -42,33 +42,37 @@
   // Xray vision, which hides page-set expandos from Object.keys, so the walk
   // must execute in the page's own world. This script defines
   // window.__ffabReactInfo there; reactInfo calls it through
-  // window.wrappedJSObject and gets JSON back across the boundary.
+  // window.wrappedJSObject and awaits the JSON across the boundary.
   // A strict page CSP can block the inline script: detection then stays off,
   // exactly as on a non-React page. ES5 throughout — the page world is hostile.
   const REACT_PROBE_SRC =
     "window.__ffabReactInfo = (function () {" +
-    // Turn a stack-frame URL into a source path when it names a real module
-    // (Vite /src/Foo.tsx?t=…, /@fs/…, webpack://…/./src/Foo.tsx?), returning
-    // null for framework internals and bundled chunks — a hashed chunk URL is
-    // not a source file and would only mislead the agent.
+    '  var B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";' +
+    "  var textCache = {}, posCache = {};" +
+    // Turn a stack-frame or source-map path into a clean source path when it
+    // names a real module (Vite /src/Foo.tsx?t=…, /@fs/…, webpack(-internal)
+    // ://…/(layer)/./src/Foo.tsx?, Next.js RSC about://React/Server/…, file://…),
+    // returning null for framework internals, node_modules and bundled chunks.
     "  function cleanPath(raw) {" +
     "    if (!raw) return null;" +
-    '    var p = String(raw).replace(/[?#].*$/, "");' +
-    '    if (p.indexOf("webpack://") === 0) p = p.replace(/^webpack:\\/\\/[^/]*\\//, "").replace(/^\\.\\//, "");' +
+    '    var p = String(raw).replace(/^about:\\/\\/React\\/Server\\//, "").replace(/[?#].*$/, "");' +
+    '    if (/^webpack(?:-internal)?:\\/\\//.test(p)) p = p.replace(/^webpack(?:-internal)?:\\/\\/[^/]*\\//, "").replace(/^\\([^/]+\\)\\//, "");' +
     '    else if (p.indexOf("/@fs/") === 0) p = p.slice(4);' +
-    '    else if (/^https?:\\/\\//.test(p)) {' +
+    '    else if (/^(https?|file):\\/\\//.test(p)) {' +
+    '      var isFile = p.indexOf("file:") === 0;' +
     "      try { p = decodeURIComponent(new URL(p).pathname); } catch (e) { return null; }" +
-    '      p = p.replace(/^\\//, "");' +
+    '      if (!isFile) p = p.replace(/^\\//, "");' +
     "    }" +
-    '    if (/^(node_modules\\/|@vite\\/|@react-refresh|_next\\/static\\/|static\\/js\\/|assets\\/)/.test(p)) return null;' +
+    '    p = p.replace(/^\\.\\//, "");' +
+    '    if (/(^|\\/)node_modules\\//.test(p)) return null;' +
+    '    if (/^(@vite\\/|@react-refresh|_next\\/static\\/|static\\/js\\/|assets\\/)/.test(p)) return null;' +
     '    if (!/\\.[cm]?[jt]sx?$/.test(p) && !/\\.(vue|svelte)$/.test(p)) return null;' +
     "    return p;" +
     "  }" +
-    // React 19 removed _debugSource / __source and captures an Error at the
-    // JSX call site on fiber._debugStack instead; its first source-module
-    // frame is the file that created the element (Chrome, WebKit and Firefox
-    // stack formats).
-    "  function stackSource(err) {" +
+    // React 19 removed _debugSource / __source and captures an Error at the JSX
+    // call site on fiber._debugStack. Return the first source-module frame's
+    // generated coordinates (Chrome, WebKit and Firefox stack formats).
+    "  function stackFrame(err) {" +
     '    var stack = err && (typeof err === "string" ? err : err.stack);' +
     "    if (!stack) return null;" +
     '    var lines = String(stack).split("\\n");' +
@@ -76,43 +80,156 @@
     "    for (var i = 0; i < lines.length; i++) {" +
     "      var m = re.exec(lines[i]);" +
     "      if (!m) continue;" +
-    "      var file = cleanPath(m[1] || m[4] || m[7]);" +
-    '      if (file) return file + ":" + (m[2] || m[5] || m[8]);' +
+    "      var url = m[1] || m[4] || m[7];" +
+    "      var file = cleanPath(url);" +
+    "      if (file) return { url: url, line: +(m[2] || m[5] || m[8]), col: +(m[3] || m[6] || m[9]), file: file };" +
     "    }" +
     "    return null;" +
     "  }" +
+    // SWC/Babel expand JSX into multi-line jsxDEV calls, so a raw _debugStack
+    // line is the generated line (e.g. 176 for TSX line 126). Resolve it back
+    // through the module's inline source map, cached per module and position.
+    "  function decodeB64(b64) {" +
+    "    try {" +
+    "      var bin = atob(b64), bytes = new Uint8Array(bin.length);" +
+    "      for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);" +
+    "      return new TextDecoder().decode(bytes);" +
+    "    } catch (e) { return null; }" +
+    "  }" +
+    "  function vlq(seg) {" +
+    "    var out = [], shift = 0, val = 0;" +
+    "    for (var i = 0; i < seg.length; i++) {" +
+    "      var d = B64.indexOf(seg.charAt(i));" +
+    "      if (d < 0) return out;" +
+    "      val += (d & 31) << shift;" +
+    "      if (d & 32) { shift += 5; continue; }" +
+    "      out.push(val & 1 ? -(val >>> 1) : val >>> 1);" +
+    "      val = 0; shift = 0;" +
+    "    }" +
+    "    return out;" +
+    "  }" +
+    "  function originalPosition(map, line1, col1) {" +
+    "    if (!map || !map.mappings || !map.sources) return null;" +
+    '    var rows = String(map.mappings).split(";"), src = 0, sLine = 0, sCol = 0;' +
+    "    for (var r = 0; r < line1 && r < rows.length; r++) {" +
+    '      var genCol = 0, segs = rows[r] ? rows[r].split(",") : [], best = null;' +
+    "      for (var s = 0; s < segs.length; s++) {" +
+    "        if (!segs[s]) continue;" +
+    "        var f = vlq(segs[s]);" +
+    "        if (!f.length) continue;" +
+    "        genCol += f[0];" +
+    "        if (f.length >= 4) {" +
+    "          src += f[1]; sLine += f[2]; sCol += f[3];" +
+    "          if (r === line1 - 1 && genCol <= col1 - 1) best = { src: src, line: sLine + 1 };" +
+    "        }" +
+    "      }" +
+    '      if (r === line1 - 1) return best && map.sources[best.src] ? { source: map.sources[best.src], line: best.line, sourceRoot: map.sourceRoot || "" } : null;' +
+    "    }" +
+    "    return null;" +
+    "  }" +
+    "  function fetchText(url) {" +
+    "    if (!textCache[url]) textCache[url] = Promise.resolve().then(function () { return fetch(url, { credentials: \"same-origin\" }); }).then(function (r) { return r && r.ok ? r.text() : null; }).catch(function () { return null; });" +
+    "    return textCache[url];" +
+    "  }" +
+    "  function scriptUrls() {" +
+    "    var urls = [], seen = {};" +
+    "    function add(u) { if (u && /^https?:\\/\\//.test(u) && !seen[u]) { seen[u] = 1; urls.push(u); } }" +
+    '    try { var es = performance.getEntriesByType("resource") || []; for (var i = 0; i < es.length; i++) if (/\\.js(\\?|$)/.test(es[i].name)) add(es[i].name); } catch (e) {}' +
+    '    try { var ss = document.getElementsByTagName("script"); for (var j = 0; j < ss.length; j++) add(ss[j].src); } catch (e) {}' +
+    "    return urls;" +
+    "  }" +
+    "  function mapToSource(rawUrl, pos) {" +
+    '    var fromFrame = cleanPath(rawUrl), rawSrc = String(pos.source || "");' +
+    "    if (/^https?:\\/\\//.test(rawUrl) && /^\\.{1,2}\\//.test(rawSrc)) {" +
+    "      try { rawSrc = new URL(rawSrc, pos.sourceRoot ? new URL(pos.sourceRoot, rawUrl).href : rawUrl).href; } catch (e) {}" +
+    "    }" +
+    '    var fromMap = cleanPath(rawSrc) || cleanPath((pos.sourceRoot || "") + "/" + rawSrc), file = null;' +
+    "    if (fromFrame && (!fromMap || fromMap === fromFrame || fromMap.slice(-fromFrame.length) === fromFrame || fromFrame.slice(-fromMap.length) === fromMap)) file = fromFrame;" +
+    "    else file = fromMap;" +
+    '    return file ? file + ":" + pos.line : null;' +
+    "  }" +
+    "  function resolveFrame(rawUrl, line, col) {" +
+    '    var key = rawUrl + ":" + line + ":" + col;' +
+    "    if (posCache[key]) return posCache[key];" +
+    '    var clean = String(rawUrl).replace(/^about:\\/\\/React\\/Server\\//, ""), p;' +
+    "    if (/^https?:\\/\\//.test(clean)) {" +
+    "      p = fetchText(clean).then(function (text) {" +
+    "        if (!text) return null;" +
+    "        var inline = /\\/\\/[#@]\\s*sourceMappingURL=data:application\\/json[^,\\s]*;base64,([A-Za-z0-9+/=]+)/.exec(text);" +
+    "        if (inline) return inline[1];" +
+    "        var ext = /\\/\\/[#@]\\s*sourceMappingURL=(?!data:)(\\S+)/.exec(text);" +
+    "        return ext ? fetchText(new URL(ext[1], clean).href) : null;" +
+    "      });" +
+    "    } else {" +
+    // webpack(-internal):// and file:// frames are sourceURL labels inside eval()
+    // modules of an already-loaded chunk; its inline map sits just before sourceURL=
+    // (often >8 KB once sourcesContent is embedded, so match from the marker itself).
+    '      var modUrl = clean.replace(/[?#].*$/, "");' +
+    "      p = Promise.all(scriptUrls().map(fetchText)).then(function (texts) {" +
+    "        for (var i = 0; i < texts.length; i++) {" +
+    "          var text = texts[i];" +
+    "          if (!text) continue;" +
+    '          var idx = text.indexOf("sourceURL=" + modUrl);' +
+    "          if (idx === -1) continue;" +
+    '          var smIdx = text.lastIndexOf("sourceMappingURL=", idx);' +
+    "          if (smIdx === -1) continue;" +
+    "          var m = /sourceMappingURL=data:application\\/json[^,\\s]*;base64,([A-Za-z0-9+/=]+)/.exec(text.slice(smIdx, idx));" +
+    "          if (m) return m[1];" +
+    "        }" +
+    "        return null;" +
+    "      });" +
+    "    }" +
+    "    posCache[key] = p.then(function (b64) {" +
+    "      if (!b64) return null;" +
+    '      var map = JSON.parse(b64.charAt(0) === "{" ? b64 : decodeB64(b64));' +
+    "      var pos = originalPosition(map, line, col);" +
+    "      return pos ? mapToSource(clean, pos) : null;" +
+    "    }).catch(function () { return null; });" +
+    "    return posCache[key];" +
+    "  }" +
     "  return function (el) {" +
+    "    var names = [], source = null, frame = null;" +
     "    try {" +
     '      var key = Object.keys(el).find(function (k) { return k.indexOf("__reactFiber$") === 0; });' +
-    "      if (!key) return null;" +
-    "      var source = null, names = [], fiber = el[key];" +
-    "      for (var depth = 0; fiber && depth < 12; fiber = fiber.return, depth++) {" +
+    "      if (!key) return Promise.resolve(null);" +
+    "      for (var fiber = el[key], depth = 0; fiber && depth < 12; fiber = fiber.return, depth++) {" +
     "        var src = fiber._debugSource || (fiber.memoizedProps && fiber.memoizedProps.__source);" +
-    '        if (!source && src && src.fileName) source = src.fileName + (src.lineNumber ? ":" + src.lineNumber : "");' +
-    "        if (!source && fiber._debugStack) source = stackSource(fiber._debugStack);" +
+    '        if (!source && !frame && src && src.fileName) source = src.fileName + (src.lineNumber ? ":" + src.lineNumber : "");' +
+    "        if (!source && !frame && fiber._debugStack) frame = stackFrame(fiber._debugStack);" +
     "        var t = fiber.type;" +
     '        var wrapped = t && typeof t === "object" ? t.type : null;' +
     '        var fn = typeof t === "function" ? t : typeof wrapped === "function" ? wrapped : null;' +
     "        var name = fn && (fn.displayName || fn.name);" +
     "        if (name && /^[A-Z]/.test(name) && names[names.length - 1] !== name) names.push(name);" +
     "      }" +
-    "      if (!names.length && !source) return null;" +
-    '      return JSON.stringify({ component: names.join(" > ") || null, source: source });' +
-    "    } catch (e) { return null; }" +
+    "    } catch (e) { return Promise.resolve(null); }" +
+    "    if (!names.length && !source && !frame) return Promise.resolve(null);" +
+    '    var component = names.join(" > ") || null;' +
+    "    if (source || !frame) return Promise.resolve(JSON.stringify({ component: component, source: source }));" +
+    // Never report a generated bundle line as source: if no map resolves in
+    // time, report the clean file path without a misleading line number.
+    "    return Promise.race([" +
+    "      resolveFrame(frame.url, frame.line, frame.col)," +
+    "      new Promise(function (res) { setTimeout(function () { res(null); }, 1200); })" +
+    "    ]).then(function (mapped) {" +
+    '      return JSON.stringify({ component: component, source: mapped || frame.file });' +
+    "    }).catch(function () {" +
+    "      return JSON.stringify({ component: component, source: frame.file });" +
+    "    });" +
     "  };" +
     "})();" +
     // Chrome's isolated content world cannot see page-world expandos — not even
     // window.__ffabReactInfo — so the probe also answers over a CustomEvent
-    // pair; dispatchEvent is synchronous, so the caller gets the JSON back
-    // before its dispatch returns. The guard keeps a re-injected instance from
-    // stacking a second listener (the page keeps listeners from retired ones).
+    // pair. The probe is async (React 19 source maps); the guard keeps a
+    // re-injected instance from stacking a second listener.
     "if (!window.__ffabReactHooked) {" +
     "  window.__ffabReactHooked = true;" +
     '  document.addEventListener("ffab:react-req", function (e) {' +
     "    var d = e.detail || {};" +
     "    if (!d.el) return;" +
-    "    var json = window.__ffabReactInfo(d.el);" +
-    '    document.dispatchEvent(new CustomEvent("ffab:react-res", { detail: { id: d.id, json: json } }));' +
+    "    Promise.resolve(window.__ffabReactInfo(d.el)).then(function (json) {" +
+    '      document.dispatchEvent(new CustomEvent("ffab:react-res", { detail: { id: d.id, json: json } }));' +
+    "    });" +
     "  });" +
     "}";
 
@@ -196,7 +313,7 @@
         await browser.runtime.sendMessage({
           type: "ffab:relay-pick",
           mode: armed,
-          target: { selector: buildSelector(e.target), ...describeElement(e.target) },
+          target: { selector: buildSelector(e.target), ...(await describeElement(e.target)) },
         });
       } catch {
         /* the top frame is gone */
@@ -521,11 +638,12 @@
   }
   document.addEventListener("mousedown", onPickMousedown, true);
 
-  function onPickClick(e) {
+  async function onPickClick(e) {
     if (!pickMode) return;
     if (inUI(e.target)) return; // let UI clicks through
     e.preventDefault();
     e.stopPropagation();
+    const x = e.clientX, y = e.clientY;
     const el = currentPick() ?? e.target;
     if (pickMode === "remove") {
       // Removal is a hit-list: no popover, no note, and the picker stays armed
@@ -547,9 +665,9 @@
       return;
     }
     pendingTargets = [];
-    pendingTarget = { selector: buildSelector(el), ...describeElement(el) };
+    pendingTarget = { selector: buildSelector(el), ...(await describeElement(el)) };
     stopPicking();
-    openPopover(e.clientX, e.clientY);
+    openPopover(x, y);
   }
   document.addEventListener("click", onPickClick, true);
 
@@ -599,7 +717,7 @@
   /* ---------------- removal basket ---------------- */
 
   async function addToBasket(el) {
-    await addBasketEntry({ selector: buildSelector(el), ...describeElement(el) });
+    await addBasketEntry({ selector: buildSelector(el), ...(await describeElement(el)) });
   }
 
   // Descriptor form: picks relayed from a subframe arrive as data, not Elements.
@@ -623,7 +741,7 @@
   /* ---------------- walkthrough steps ---------------- */
 
   async function addStep(el) {
-    await addStepEntry({ selector: buildSelector(el), ...describeElement(el) });
+    await addStepEntry({ selector: buildSelector(el), ...(await describeElement(el)) });
     // The drawer is hidden while picking, so the FAB counter ticking up is the
     // confirmation that a pick landed; the highlight pulses once too, so a step
     // taken on the element the cursor is already resting on still reads as
@@ -644,7 +762,7 @@
   /* ---------------- shared-note picks ("Pick several") ---------------- */
 
   async function addMultiTarget(el) {
-    await addMultiEntry({ selector: buildSelector(el), ...describeElement(el) });
+    await addMultiEntry({ selector: buildSelector(el), ...(await describeElement(el)) });
     // No remark exists for these yet, so there is no marker to pop — the
     // highlight flash (as on a step) plus the pill counter is the confirmation
     // that a pick landed.
@@ -768,7 +886,7 @@
      (data-component, data-inspector-*) are read here too — real DOM
      attributes, visible across worlds. Best-effort throughout: never break a
      pick on React internals. */
-  function reactInfo(el) {
+  async function reactInfo(el) {
     try {
       let component = null;
       let source = null;
@@ -784,18 +902,18 @@
 
       // The fiber walk itself runs in the page world. wrappedJSObject is the
       // Firefox Xray handle to the page's own window: calling through it runs
-      // the probe against page-world expandos. Chrome's isolated content world
-      // has no such handle and cannot even see the probe function, so there the
-      // probe is asked through a synchronous CustomEvent round-trip instead.
+      // the probe against page-world expandos and awaits its Promise. Chrome's
+      // isolated content world has no such handle and cannot even see the probe
+      // function, so there the probe is asked over a CustomEvent pair instead.
       // (In the harness content.js runs as a plain page script — same world —
       // and the probe sits on this very window, so the direct call works.)
       ensureReactProbe();
       const pageWindow = window.wrappedJSObject || window;
       let raw = null;
       if (typeof pageWindow.__ffabReactInfo === "function") {
-        raw = pageWindow.__ffabReactInfo(el.wrappedJSObject || el);
+        raw = await pageWindow.__ffabReactInfo(el.wrappedJSObject || el);
       } else {
-        raw = reactInfoRoundTrip(el);
+        raw = await reactInfoRoundTrip(el);
       }
       if (raw) {
         const found = JSON.parse(raw);
@@ -811,21 +929,27 @@
   }
 
   /* Ask the page-world probe from Chrome's isolated content world: dispatch a
-   * request CustomEvent carrying the element, the probe answers on a matching
-   * id, and because dispatchEvent is synchronous the JSON is back before the
-   * dispatch returns. Returns null when nothing answered (probe blocked by
-   * page CSP, or a genuinely non-React page). */
+   * request CustomEvent carrying the element; the probe answers asynchronously
+   * (React 19 source maps) on a matching id. Resolves null if nothing answered
+   * (probe blocked by page CSP, or a genuinely non-React page). */
   let reactReqSeq = 0;
   function reactInfoRoundTrip(el) {
     const id = ++reactReqSeq;
-    let json = null;
-    const onRes = (e) => {
-      if (e.detail && e.detail.id === id) json = e.detail.json || null;
-    };
-    document.addEventListener("ffab:react-res", onRes);
-    document.dispatchEvent(new CustomEvent("ffab:react-req", { detail: { id, el } }));
-    document.removeEventListener("ffab:react-res", onRes);
-    return json;
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        document.removeEventListener("ffab:react-res", onRes);
+        resolve(null);
+      }, 1500);
+      const onRes = (e) => {
+        if (e.detail && e.detail.id === id) {
+          clearTimeout(timer);
+          document.removeEventListener("ffab:react-res", onRes);
+          resolve(e.detail.json || null);
+        }
+      };
+      document.addEventListener("ffab:react-res", onRes);
+      document.dispatchEvent(new CustomEvent("ffab:react-req", { detail: { id, el } }));
+    });
   }
 
   /* "⚛ A > B · 📄 file:line" for the popover and the drawer list; "" when the
@@ -837,7 +961,7 @@
     return parts.join(" · ");
   }
 
-  function describeElement(el) {
+  async function describeElement(el) {
     const docCtx = `${document.title || "(untitled)"} · ${location.host}${location.pathname}`;
     let label = el.tagName.toLowerCase();
     let content = "";
@@ -887,7 +1011,7 @@
         content = text.slice(0, 120);
       }
     }
-    return { docCtx, label, content: (content || "").slice(0, 140), ...reactInfo(el) };
+    return { docCtx, label, content: (content || "").slice(0, 140), ...(await reactInfo(el)) };
   }
 
   /* ---------------- popover ---------------- */
@@ -1305,7 +1429,7 @@
     clearTimeout(reviewSaveTimer);
     save();
   });
-  $("ffab-dr-sel-add").addEventListener("click", () => {
+  $("ffab-dr-sel-add").addEventListener("click", async () => {
     const sel = $("ffab-dr-sel-input").value.trim();
     if (!sel) return;
     let el = null;
@@ -1315,7 +1439,7 @@
       /* fall through — attach anyway with a placeholder label */
     }
     pendingTarget = el
-      ? { selector: sel, ...describeElement(el) }
+      ? { selector: sel, ...(await describeElement(el)) }
       : { selector: sel, docCtx: "(selector from Inspector)", label: "element (not currently rendered)", content: "" };
     pendingTargets = [];
     $("ffab-dr-sel-input").value = "";

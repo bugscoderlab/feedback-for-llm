@@ -380,17 +380,18 @@ const HARNESS_JS = `
       JSON.stringify(rec().annotations[3]));
 
     // Chrome's isolated content world asks the page-world probe over this
-    // CustomEvent pair (dispatch is synchronous — the answer comes back before
-    // dispatchEvent returns). Pin the wire contract both sides rely on.
-    (function () {
+    // CustomEvent pair; the probe answers asynchronously (React 19 source maps).
+    // Pin the wire contract both sides rely on.
+    {
       let answered = null;
       const onRes = (e) => { if (e.detail && e.detail.id === 4242) answered = e.detail.json; };
       document.addEventListener("ffab:react-res", onRes);
       document.dispatchEvent(new CustomEvent("ffab:react-req", { detail: { id: 4242, el: $("react-btn") } }));
+      await sleep(30);
       document.removeEventListener("ffab:react-res", onRes);
       check("the probe answers the Chrome round-trip event",
         !!answered && JSON.parse(answered).component === "PricingCard", String(answered));
-    })();
+    }
 
     // production minification mangles names to one-letters — those are
     // garbage and must be reported as nothing, not shown.
@@ -426,24 +427,48 @@ const HARNESS_JS = `
     await sleep(30);
 
     // React 19 dropped _debugSource/__source and captures fiber._debugStack
-    // instead — resolve the first app-owned source frame, skipping runtime
-    // frames and stripping dev-server query strings (?t=…).
+    // instead — resolve the first app-owned source frame through its inline
+    // source map (generated 96 → source 42), skipping runtime frames.
     click($("ffab-dr-pick"));
     click($("react19-btn"));
     await sleep(30);
     check("React 19 _debugStack names the Vite module file",
       $("ffab-ap-ctx").textContent.indexOf("⚛ SegmentViewNode") !== -1 &&
-        $("ffab-ap-ctx").textContent.indexOf("📄 src/components/CheckoutDrawer.tsx:96") !== -1,
+        $("ffab-ap-ctx").textContent.indexOf("📄 src/components/CheckoutDrawer.tsx:42") !== -1,
       $("ffab-ap-ctx").textContent);
     click($("ffab-ap-cancel"));
     await sleep(30);
 
-    // Webpack dev (Next.js) eval frames carry webpack://…/./src/…?:line:col.
+    // Webpack dev (Next.js) eval frames carry webpack://…/./src/…?:line:col,
+    // resolved through the chunk module's inline map (generated 54 → source 50).
     click($("ffab-dr-pick"));
     click($("react19-webpack-btn"));
     await sleep(30);
     check("React 19 _debugStack names the webpack source file",
-      $("ffab-ap-ctx").textContent.indexOf("📄 src/components/CheckoutDrawer.tsx:54") !== -1,
+      $("ffab-ap-ctx").textContent.indexOf("📄 src/components/CheckoutDrawer.tsx:50") !== -1,
+      $("ffab-ap-ctx").textContent);
+    click($("ffab-ap-cancel"));
+    await sleep(30);
+
+    // Next.js (Webpack) dev prefixes frames with webpack-internal:///(layer)/./…:
+    // frame 1 is React's own node_modules jsxDEV runtime and must be skipped so
+    // frame 2 maps generated 176 back to CheckoutDrawer.tsx line 126.
+    click($("ffab-dr-pick"));
+    click($("react19-next-btn"));
+    await sleep(30);
+    check("React 19 Next.js webpack-internal stack skips node_modules",
+      $("ffab-ap-ctx").textContent.indexOf("📄 src/features/checkout/CheckoutDrawer.tsx:126") !== -1,
+      $("ffab-ap-ctx").textContent);
+    click($("ffab-ap-cancel"));
+    await sleep(30);
+
+    // Next.js App Router RSC call sites arrive wrapped in
+    // about://React/Server/webpack-internal:///(rsc)/./src/…?line:col:col.
+    click($("ffab-dr-pick"));
+    click($("react19-rsc-btn"));
+    await sleep(30);
+    check("React 19 Next.js RSC stack names the server component file",
+      $("ffab-ap-ctx").textContent.indexOf("📄 src/app/(public)/layout.tsx:18") !== -1,
       $("ffab-ap-ctx").textContent);
     click($("ffab-ap-cancel"));
     await sleep(30);
@@ -458,14 +483,26 @@ const HARNESS_JS = `
     click($("ffab-ap-cancel"));
     await sleep(30);
 
+    // Without a reachable source map, report the clean file path without the
+    // generated line number (50) rather than pointing at the wrong source line.
+    click($("ffab-dr-pick"));
+    click($("react19-nomap-btn"));
+    await sleep(30);
+    check("React 19 unmapped stack reports the file without a generated line",
+      $("ffab-ap-ctx").textContent.indexOf("📄 src/features/checkout/Unmapped.tsx") !== -1 &&
+        $("ffab-ap-ctx").textContent.indexOf("Unmapped.tsx:50") === -1,
+      $("ffab-ap-ctx").textContent);
+    click($("ffab-ap-cancel"));
+    await sleep(30);
+
     // A hashed runtime chunk URL is not a source file — report nothing rather
     // than sending the agent hunting through _next/static/chunks.
-    (function () {
-      const raw = window.__ffabReactInfo($("react19-chunk-btn"));
+    {
+      const raw = await window.__ffabReactInfo($("react19-chunk-btn"));
       const info = raw ? JSON.parse(raw) : null;
       check("React 19 chunk-only stacks do not report bundle files",
         !!info && info.component === "SegmentViewNode" && !info.source, String(raw));
-    })();
+    }
     click($("ffab-fab")); // put the drawer back as it was
     await sleep(30);
 
@@ -660,7 +697,50 @@ const HARNESS_JS = `
   });
 `;
 
+function encodeVlq(num) {
+  const B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  let v = num < 0 ? ((-num) << 1) | 1 : num << 1;
+  let out = "";
+  do {
+    let digit = v & 31;
+    v >>>= 5;
+    if (v > 0) digit |= 32;
+    out += B64[digit];
+  } while (v > 0);
+  return out;
+}
+
+/** Minimal v3 inline source map: [genLine, genCol, srcLine, srcCol] (1-based). */
+function inlineMap(source, mappings, sourcesContent) {
+  const sorted = [...mappings].sort((a, b) => a[0] - b[0]);
+  const rows = Array.from({ length: sorted[sorted.length - 1][0] }, () => []);
+  let prevLine = 0, prevCol = 0;
+  for (const [genLine, genCol, srcLine, srcCol] of sorted) {
+    rows[genLine - 1].push(
+      encodeVlq(genCol - 1) + encodeVlq(0) + encodeVlq(srcLine - 1 - prevLine) + encodeVlq(srcCol - 1 - prevCol),
+    );
+    prevLine = srcLine - 1;
+    prevCol = srcCol - 1;
+  }
+  const json = JSON.stringify({
+    version: 3,
+    sources: [source],
+    ...(sourcesContent ? { sourcesContent: [sourcesContent] } : {}),
+    mappings: rows.map((r) => r.join(",")).join(";"),
+  });
+  return `data:application/json;base64,${Buffer.from(json, "utf8").toString("base64")}`;
+}
+
 function harnessHtml() {
+  const viteMap = inlineMap("src/components/CheckoutDrawer.tsx", [[42, 7, 42, 7], [96, 12, 42, 11]]);
+  const nextMap = inlineMap(
+    "/Users/z/Documents/muslimaidmalaysia-site/src/features/checkout/CheckoutDrawer.tsx",
+    [[176, 104, 126, 12]],
+    // Real dev maps inline sourcesContent, pushing the base64 blob past 8 KB.
+    "x".repeat(12000),
+  );
+  const rscMap = inlineMap("webpack-internal:///(rsc)/./src/app/(public)/layout.tsx", [[18, 88, 18, 10]]);
+  const wpMap = inlineMap("webpack://_N_E/./src/components/CheckoutDrawer.tsx", [[54, 9, 50, 5]]);
   return `<!doctype html>
 <html>
 <head>
@@ -691,8 +771,11 @@ function harnessHtml() {
     <button id="react18-btn">React 18 button</button>
     <button id="react19-btn">React 19 button</button>
     <button id="react19-webpack-btn">React 19 webpack button</button>
+    <button id="react19-next-btn">React 19 Next.js button</button>
+    <button id="react19-rsc-btn">React 19 RSC button</button>
     <button id="react19-ff-btn">React 19 Firefox button</button>
     <button id="react19-chunk-btn">React 19 chunk button</button>
+    <button id="react19-nomap-btn">React 19 unmapped button</button>
     <button id="min-btn">Minified button</button>
     <button id="data-btn" data-component="src/components/DataBtn.tsx">Data button</button>
   </div>
@@ -703,6 +786,31 @@ function harnessHtml() {
     // react18-btn uses fiber._debugSource; react19-* use fiber._debugStack;
     // min-btn is a production build (names minified to one-letters).
     (function () {
+      // Serve real inline source maps for the React 19 fixtures: SWC/esbuild
+      // expand JSX so generated lines (96, 176) differ from source lines (42, 126).
+      var CHUNK_URL = "http://localhost:3001/_next/static/chunks/app/layout.js";
+      var fakeFiles = {
+        "http://localhost:5173/src/components/CheckoutDrawer.tsx?t=172":
+          "jsxDEV()\\n//# sourceMappingURL=${viteMap}",
+        "http://localhost:5173/src/components/CheckoutDrawer.tsx":
+          "jsxDEV()\\n//# sourceMappingURL=${viteMap}",
+        "http://localhost:3001/_next/static/chunks/app/layout.js":
+          "eval(" + JSON.stringify("jsxDEV()\\n//# sourceMappingURL=${nextMap}\\n//# sourceURL=webpack-internal:///(app-pages-browser)/./src/features/checkout/CheckoutDrawer.tsx") + ")\\n" +
+          "eval(" + JSON.stringify("jsxDEV()\\n//# sourceMappingURL=${rscMap}\\n//# sourceURL=webpack-internal:///(rsc)/./src/app/(public)/layout.tsx") + ")\\n" +
+          "eval(" + JSON.stringify("jsxDEV()\\n//# sourceMappingURL=${wpMap}\\n//# sourceURL=webpack://_N_E/./src/components/CheckoutDrawer.tsx") + ")",
+      };
+      var realEntries = performance.getEntriesByType.bind(performance);
+      performance.getEntriesByType = function (type) {
+        return type === "resource" ? [{ name: CHUNK_URL }] : realEntries(type);
+      };
+      window.fetch = function (url) {
+        var u = String(url);
+        if (Object.prototype.hasOwnProperty.call(fakeFiles, u)) {
+          return Promise.resolve({ ok: true, text: function () { return Promise.resolve(fakeFiles[u]); } });
+        }
+        return Promise.resolve({ ok: false, text: function () { return Promise.resolve(""); } });
+      };
+
       function PricingCard() {}
       function SegmentViewNode() {}
       function t() {}
@@ -749,6 +857,31 @@ function harnessHtml() {
         return: null,
       };
       r19w["__reactFiber$test"] = h19w;
+      var r19n = document.getElementById("react19-next-btn");
+      var h19n = { type: "div", memoizedProps: {}, return: null };
+      h19n.return = {
+        type: SegmentViewNode,
+        memoizedProps: {},
+        _debugStack: { stack:
+          "Error: react-stack-top-frame\\n" +
+          "    at exports.jsxDEV (webpack-internal:///(app-pages-browser)/./node_modules/next/dist/compiled/react/cjs/react-jsx-dev-runtime.development.js:321:13)\\n" +
+          "    at CheckoutDrawerContent (webpack-internal:///(app-pages-browser)/./src/features/checkout/CheckoutDrawer.tsx:176:104)\\n" +
+          "    at Object.react_stack_bottom_frame (webpack-internal:///(app-pages-browser)/./node_modules/next/dist/compiled/react-dom/cjs/react-dom-client.development.js:23584:20)" },
+        return: null,
+      };
+      r19n["__reactFiber$test"] = h19n;
+      var r19rsc = document.getElementById("react19-rsc-btn");
+      var h19rsc = { type: "button", memoizedProps: {}, return: null };
+      h19rsc.return = {
+        type: SegmentViewNode,
+        memoizedProps: {},
+        _debugStack: { stack:
+          "Error: react-stack-top-frame\\n" +
+          "    at fakeJSXCallSite (webpack-internal:///(app-pages-browser)/./node_modules/next/dist/compiled/react-server-dom-webpack/cjs/react-server-dom-webpack-client.browser.development.js:2594:14)\\n" +
+          "    at PublicLayout (about://React/Server/webpack-internal:///(rsc)/./src/app/(public)/layout.tsx?12:18:88)" },
+        return: null,
+      };
+      r19rsc["__reactFiber$test"] = h19rsc;
       var r19ff = document.getElementById("react19-ff-btn");
       var h19ff = { type: "button", memoizedProps: {}, return: null };
       h19ff.return = {
@@ -773,6 +906,17 @@ function harnessHtml() {
         return: null,
       };
       r19c["__reactFiber$test"] = h19c;
+      var r19u = document.getElementById("react19-nomap-btn");
+      var h19u = { type: "button", memoizedProps: {}, return: null };
+      h19u.return = {
+        type: SegmentViewNode,
+        memoizedProps: {},
+        _debugStack: { stack:
+          "Error: react-stack-top-frame\\n" +
+          "    at SegmentViewNode (webpack-internal:///(app-pages-browser)/./src/features/checkout/Unmapped.tsx:50:10)" },
+        return: null,
+      };
+      r19u["__reactFiber$test"] = h19u;
       var mb = document.getElementById("min-btn");
       var mhost = { type: "button", memoizedProps: {}, return: null };
       mhost.return = { type: t, memoizedProps: {}, return: { type: e, memoizedProps: {}, return: null } };
