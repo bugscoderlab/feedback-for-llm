@@ -48,7 +48,7 @@ const IGNORE = new Set([
 ]);
 
 /** Copy src/ into dist/<name>/ (minus IGNORE and <extraExcludes>), write its manifest, guard, zip. */
-async function bundle(name, writeManifest, extraExcludes) {
+async function bundle(name, writeManifest, extraExcludes, zipName = `${name}.zip`) {
   const outDir = join(distDir, name);
   await mkdir(outDir, { recursive: true });
   await cp(sourceDir, outDir, {
@@ -68,7 +68,6 @@ async function bundle(name, writeManifest, extraExcludes) {
   }
 
   const entries = await readdir(outDir);
-  const zipName = `${name}.zip`;
   execFileSync("zip", ["-r", "-q", join(distDir, zipName), ...entries], { cwd: outDir });
   return zipName;
 }
@@ -115,7 +114,13 @@ async function writeChromeManifest(outDir) {
   await writeFile(join(outDir, "manifest.json"), JSON.stringify(chromeManifest, null, 2) + "\n");
 }
 
-const chromeZip = await bundle(chromeName, writeChromeManifest, ["manifest.json", "manifest-chrome.json"]);
+// Versioned filename: the release workflow attaches <artifactBase>-chrome-<version>.zip.
+const chromeZip = await bundle(
+  chromeName,
+  writeChromeManifest,
+  ["manifest.json", "manifest-chrome.json"],
+  `${chromeName}-${firefoxManifest.version}.zip`,
+);
 
 // --- build info for CI -------------------------------------------------------
 const info = {
