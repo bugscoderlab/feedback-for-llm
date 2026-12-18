@@ -1,9 +1,12 @@
-/* Popup shown on file:// tabs, where Firefox never lets extension content run
- * (verified against a signed permanent install: "Missing host permission for
- * the tab" regardless of file:///* in permissions or content_scripts.matches).
- * Nothing else about the click is special there — the honest UX is to explain
- * the platform restriction and hand over the exact commands that make the
- * page reviewable: serve the folder, open it over http. */
+/* Popup shown on file:// tabs, where extension content cannot run
+ * (Firefox: never — verified against a signed permanent install: "Missing
+ * host permission for the tab" regardless of file:///* in permissions or
+ * content_scripts.matches; Chrome: only when "Allow access to file URLs" is
+ * enabled). Nothing else about the click is special there — the honest UX is
+ * to explain the platform restriction and hand over the exact commands that
+ * make the page reviewable: serve the folder, open it over http. */
+// Firefox exposes the promise-based `browser` namespace; Chrome only `chrome`.
+const browser = globalThis.browser ?? globalThis.chrome;
 (async () => {
   const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
   let cmds = "python3 -m http.server 8000\n# then open the page via http://localhost:8000/";

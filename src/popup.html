@@ -15,9 +15,10 @@
 </head>
 <body>
   <h1>📝 Local files can't host the pill</h1>
-  <p class="why">Firefox never allows extensions into <code>file://</code>
-  pages — no permission can change that, so the toolbar button can't drop the
-  pill here. Serve the folder over http and the pill works like on any page:</p>
+  <p class="why">Extensions can't run inside <code>file://</code> pages —
+  Firefox never allows it, Chrome only with “Allow access to file URLs”
+  enabled — so the toolbar button can't drop the pill here. Serve the folder
+  over http and the pill works like on any page:</p>
   <pre id="cmds">python3 -m http.server 8000
 # then open the page via http://localhost:8000/</pre>
   <button id="copy">📋 Copy commands</button>

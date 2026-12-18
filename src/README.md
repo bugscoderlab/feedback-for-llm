@@ -1,10 +1,17 @@
-# 📝 Feedback for LLM — Firefox extension
+# 📝 Feedback for LLM — Firefox & Chrome extension
 
 A browser-extension port of the annotation/feedback mode from
 [`docs/brief/prototype/`](../docs/brief/prototype/index.html) ("📝 Feedback for
 LLM"). It works on **any page** — including the invoice-scanner app — and lets
 you collect visual, element-precise UI remarks and hand them to an LLM coding
 agent as a markdown brief.
+
+One cross-browser source builds both targets: `manifest.json` is the Firefox
+(MV2) manifest, `manifest-chrome.json` the Chrome (MV3) one (`node build.mjs`
+stamps its version and ships it as the Chrome bundle's `manifest.json`). The
+scripts feature-detect the few API differences — `browser`/`chrome` namespace,
+`browserAction`/`action`, `tabs.executeScript`/`scripting` — see the header
+comments in `background.js` and `content.js`.
 
 ## What it does
 

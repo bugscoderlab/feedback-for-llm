@@ -6,6 +6,11 @@
  * browser.storage.local, so they survive reloads and browser restarts.
  */
 (() => {
+  // Firefox exposes the promise-based `browser` namespace; Chrome only `chrome`
+  // (which returns promises in MV3 when no callback is passed). Alias whichever
+  // exists — every call below stays `browser.*` on both.
+  const browser = globalThis.browser ?? globalThis.chrome;
+
   // Snapshot the previous instance's open surface BEFORE touching it: a re-run
   // must re-open whatever the reviewer had open (an update landing in an open
   // tab, the background injecting us on demand).
@@ -41,24 +46,75 @@
   // A strict page CSP can block the inline script: detection then stays off,
   // exactly as on a non-React page. ES5 throughout — the page world is hostile.
   const REACT_PROBE_SRC =
-    "window.__ffabReactInfo = function (el) {" +
-    "  try {" +
-    '    var key = Object.keys(el).find(function (k) { return k.indexOf("__reactFiber$") === 0; });' +
-    "    if (!key) return null;" +
-    "    var source = null, names = [], fiber = el[key];" +
-    "    for (var depth = 0; fiber && depth < 12; fiber = fiber.return, depth++) {" +
-    "      var src = fiber.memoizedProps && fiber.memoizedProps.__source;" +
-    '      if (!source && src && src.fileName) source = src.fileName + (src.lineNumber ? ":" + src.lineNumber : "");' +
-    "      var t = fiber.type;" +
-    '      var wrapped = t && typeof t === "object" ? t.type : null;' +
-    '      var fn = typeof t === "function" ? t : typeof wrapped === "function" ? wrapped : null;' +
-    "      var name = fn && (fn.displayName || fn.name);" +
-    "      if (name && /^[A-Z]/.test(name) && names[names.length - 1] !== name) names.push(name);" +
+    "window.__ffabReactInfo = (function () {" +
+    // Turn a stack-frame URL into a source path when it names a real module
+    // (Vite /src/Foo.tsx?t=…, /@fs/…, webpack://…/./src/Foo.tsx?), returning
+    // null for framework internals and bundled chunks — a hashed chunk URL is
+    // not a source file and would only mislead the agent.
+    "  function cleanPath(raw) {" +
+    "    if (!raw) return null;" +
+    '    var p = String(raw).replace(/[?#].*$/, "");' +
+    '    if (p.indexOf("webpack://") === 0) p = p.replace(/^webpack:\\/\\/[^/]*\\//, "").replace(/^\\.\\//, "");' +
+    '    else if (p.indexOf("/@fs/") === 0) p = p.slice(4);' +
+    '    else if (/^https?:\\/\\//.test(p)) {' +
+    "      try { p = decodeURIComponent(new URL(p).pathname); } catch (e) { return null; }" +
+    '      p = p.replace(/^\\//, "");' +
     "    }" +
-    "    if (!names.length && !source) return null;" +
-    '    return JSON.stringify({ component: names.join(" > ") || null, source: source });' +
-    "  } catch (e) { return null; }" +
-    "};";
+    '    if (/^(node_modules\\/|@vite\\/|@react-refresh|_next\\/static\\/|static\\/js\\/|assets\\/)/.test(p)) return null;' +
+    '    if (!/\\.[cm]?[jt]sx?$/.test(p) && !/\\.(vue|svelte)$/.test(p)) return null;' +
+    "    return p;" +
+    "  }" +
+    // React 19 removed _debugSource / __source and captures an Error at the
+    // JSX call site on fiber._debugStack instead; its first source-module
+    // frame is the file that created the element (Chrome, WebKit and Firefox
+    // stack formats).
+    "  function stackSource(err) {" +
+    '    var stack = err && (typeof err === "string" ? err : err.stack);' +
+    "    if (!stack) return null;" +
+    '    var lines = String(stack).split("\\n");' +
+    "    var re = /\\(\\s*(\\S+?):(\\d+):(\\d+)\\)?$|^\\s*at\\s+(\\S+?):(\\d+):(\\d+)$|^[^@\\s]*@(\\S+?):(\\d+):(\\d+)$/;" +
+    "    for (var i = 0; i < lines.length; i++) {" +
+    "      var m = re.exec(lines[i]);" +
+    "      if (!m) continue;" +
+    "      var file = cleanPath(m[1] || m[4] || m[7]);" +
+    '      if (file) return file + ":" + (m[2] || m[5] || m[8]);' +
+    "    }" +
+    "    return null;" +
+    "  }" +
+    "  return function (el) {" +
+    "    try {" +
+    '      var key = Object.keys(el).find(function (k) { return k.indexOf("__reactFiber$") === 0; });' +
+    "      if (!key) return null;" +
+    "      var source = null, names = [], fiber = el[key];" +
+    "      for (var depth = 0; fiber && depth < 12; fiber = fiber.return, depth++) {" +
+    "        var src = fiber._debugSource || (fiber.memoizedProps && fiber.memoizedProps.__source);" +
+    '        if (!source && src && src.fileName) source = src.fileName + (src.lineNumber ? ":" + src.lineNumber : "");' +
+    "        if (!source && fiber._debugStack) source = stackSource(fiber._debugStack);" +
+    "        var t = fiber.type;" +
+    '        var wrapped = t && typeof t === "object" ? t.type : null;' +
+    '        var fn = typeof t === "function" ? t : typeof wrapped === "function" ? wrapped : null;' +
+    "        var name = fn && (fn.displayName || fn.name);" +
+    "        if (name && /^[A-Z]/.test(name) && names[names.length - 1] !== name) names.push(name);" +
+    "      }" +
+    "      if (!names.length && !source) return null;" +
+    '      return JSON.stringify({ component: names.join(" > ") || null, source: source });' +
+    "    } catch (e) { return null; }" +
+    "  };" +
+    "})();" +
+    // Chrome's isolated content world cannot see page-world expandos — not even
+    // window.__ffabReactInfo — so the probe also answers over a CustomEvent
+    // pair; dispatchEvent is synchronous, so the caller gets the JSON back
+    // before its dispatch returns. The guard keeps a re-injected instance from
+    // stacking a second listener (the page keeps listeners from retired ones).
+    "if (!window.__ffabReactHooked) {" +
+    "  window.__ffabReactHooked = true;" +
+    '  document.addEventListener("ffab:react-req", function (e) {' +
+    "    var d = e.detail || {};" +
+    "    if (!d.el) return;" +
+    "    var json = window.__ffabReactInfo(d.el);" +
+    '    document.dispatchEvent(new CustomEvent("ffab:react-res", { detail: { id: d.id, json: json } }));' +
+    "  });" +
+    "}";
 
   let reactProbeInstalled = false;
 
@@ -727,17 +783,24 @@
       }
 
       // The fiber walk itself runs in the page world. wrappedJSObject is the
-      // Firefox Xray handle to the page's own window (undefined in the harness,
-      // where content.js already runs as a plain page script — same world).
+      // Firefox Xray handle to the page's own window: calling through it runs
+      // the probe against page-world expandos. Chrome's isolated content world
+      // has no such handle and cannot even see the probe function, so there the
+      // probe is asked through a synchronous CustomEvent round-trip instead.
+      // (In the harness content.js runs as a plain page script — same world —
+      // and the probe sits on this very window, so the direct call works.)
       ensureReactProbe();
       const pageWindow = window.wrappedJSObject || window;
+      let raw = null;
       if (typeof pageWindow.__ffabReactInfo === "function") {
-        const raw = pageWindow.__ffabReactInfo(el.wrappedJSObject || el);
-        if (raw) {
-          const found = JSON.parse(raw);
-          if (!component && found.component) component = found.component;
-          if (!source && found.source) source = found.source;
-        }
+        raw = pageWindow.__ffabReactInfo(el.wrappedJSObject || el);
+      } else {
+        raw = reactInfoRoundTrip(el);
+      }
+      if (raw) {
+        const found = JSON.parse(raw);
+        if (!component && found.component) component = found.component;
+        if (!source && found.source) source = found.source;
       }
 
       if (!component && !source) return null;
@@ -745,6 +808,24 @@
     } catch {
       return null;
     }
+  }
+
+  /* Ask the page-world probe from Chrome's isolated content world: dispatch a
+   * request CustomEvent carrying the element, the probe answers on a matching
+   * id, and because dispatchEvent is synchronous the JSON is back before the
+   * dispatch returns. Returns null when nothing answered (probe blocked by
+   * page CSP, or a genuinely non-React page). */
+  let reactReqSeq = 0;
+  function reactInfoRoundTrip(el) {
+    const id = ++reactReqSeq;
+    let json = null;
+    const onRes = (e) => {
+      if (e.detail && e.detail.id === id) json = e.detail.json || null;
+    };
+    document.addEventListener("ffab:react-res", onRes);
+    document.dispatchEvent(new CustomEvent("ffab:react-req", { detail: { id, el } }));
+    document.removeEventListener("ffab:react-res", onRes);
+    return json;
   }
 
   /* "⚛ A > B · 📄 file:line" for the popover and the drawer list; "" when the

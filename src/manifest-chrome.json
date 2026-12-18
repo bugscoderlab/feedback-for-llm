@@ -1,0 +1,43 @@
+{
+  "manifest_version": 3,
+  "name": "Feedback for LLM",
+  "version": "1.10.0",
+  "description": "📝 Pick any element on a page, record the run of steps that led to the problem, and export a markdown brief for your LLM coding agent.",
+  "permissions": [
+    "storage",
+    "clipboardWrite",
+    "scripting"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "📝 Feedback for LLM — click to open the drawer",
+    "default_icon": {
+      "48": "icons/icon-48.png",
+      "96": "icons/icon-96.png"
+    }
+  },
+  "icons": {
+    "48": "icons/icon-48.png",
+    "96": "icons/icon-96.png"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "<all_urls>"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "css": [
+        "feedback.css"
+      ],
+      "run_at": "document_idle",
+      "all_frames": true
+    }
+  ]
+}

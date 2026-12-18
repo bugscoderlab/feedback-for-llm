@@ -1,9 +1,10 @@
-# Feedback for LLM — Firefox extension
+# Feedback for LLM — Firefox & Chrome extension
 
 Pick any element on any web page, attach a remark, and export a markdown brief
 for your LLM coding agent. A self-distributed, **auto-updating** Firefox add-on:
 install the signed `.xpi` once, and Firefox keeps it current from this repo's
-GitHub Releases.
+GitHub Releases. A Chrome (MV3) build ships alongside every release as an
+unsigned zip — load it unpacked, or upload it to the Chrome Web Store.
 
 ![Feedback for LLM in action: the pill, the remark popover, and the drawer on an invoice-scanner workbench](screenshot.png)
 
@@ -61,6 +62,22 @@ GitHub Releases.
 > If Firefox shows the file as text instead of prompting, right-click the link →
 > **Save Link As…**, then drag the saved `.xpi` into a Firefox window.
 
+### Chrome
+
+Every release also attaches `feedback-for-llm-chrome-<version>.zip`, the
+unsigned MV3 bundle. Two ways to use it:
+
+- **Load unpacked:** `node build.mjs`, then `chrome://extensions` → Developer
+  mode → **Load unpacked** → pick `dist/feedback-for-llm-chrome/`. Chrome does
+  not auto-update sideloaded extensions — re-load after each release.
+- **Chrome Web Store:** upload the zip as a new item; the Store signs, hosts,
+  and updates it from then on. (Store publishing is manual for now — the
+  workflow only attaches the zip to the GitHub Release.)
+
+On `file://` pages Chrome needs **Allow access to file URLs** enabled for the
+extension (`chrome://extensions` → Details); otherwise the toolbar button opens
+the same explanation popup as on Firefox.
+
 ## How updates work
 
 ```
@@ -79,6 +96,10 @@ gh-pages/updates.json  ───────────────────
    └── gecko.update_url, polled by installed copies
 ```
 
+The same `build.mjs` run also assembles `dist/feedback-for-llm-chrome/` from
+`src/manifest-chrome.json` (MV3) and zips it; the release workflow attaches that
+zip to the same GitHub Release.
+
 Firefox never reads GitHub directly. It fetches **`updates.json`** from the
 HTTPS URL baked into the extension and downloads the **signed `.xpi`** named
 there. Both happen to be hosted here.
@@ -87,15 +108,17 @@ there. Both happen to be hosted here.
 
 | Path | Role |
 | --- | --- |
-| `src/` | The extension source (edit this) |
+| `src/` | The extension source (edit this) — one cross-browser `content.js`/`background.js`/`popup.js` for both targets |
+| `src/manifest-chrome.json` | The MV3 manifest; built as the Chrome bundle's `manifest.json`, version stamped from `src/manifest.json` |
 | `release.config.json` | Repo, add-on id, channel, published `updateUrl` |
-| `build.mjs` | Assemble `dist/`, overlay the release manifest, zip |
+| `build.mjs` | Assemble both `dist/` bundles (Firefox overlay + Chrome MV3), guard, zip |
 | `check-hidden.mjs` | Fail on a "hidden" class no CSS rule hides |
 | `check-behaviour.mjs` | Drive `src/content.js` in headless Chrome and assert the flows |
-| `check-toggle.mjs` | Drive `src/background.js` with a stubbed `browser` and assert the toolbar click reaches the pill (inject-on-retry) |
+| `check-toggle.mjs` | Drive `src/background.js` with a stubbed `browser` and assert the toolbar click reaches the pill — ×2 API flavors (MV2 `browserAction`+`tabs.executeScript`, MV3 `action`+`scripting`) |
+| `check-chrome.mjs` | Structural MV3 check of the Chrome bundle (manifest keys, referenced files, permissions, JS parses) |
 | `gen-updates.mjs` | Rewrite `updates.json`, stage the `gh-pages` payload |
 | `updates.json` | Seed manifest (the live copy is on `gh-pages`) |
-| `.github/workflows/release-extension.yml` | build → lint → sign → Release → Pages |
+| `.github/workflows/release-extension.yml` | build → lint → sign → Release (xpi + chrome zip) → Pages |
 
 ## Develop
 
@@ -104,13 +127,17 @@ npx --yes web-ext@10 run --source-dir src
 ```
 
 Or load `src/manifest.json` via `about:debugging` → **Load Temporary Add-on…**.
+For Chrome: `node build.mjs`, then `chrome://extensions` → Developer mode →
+**Load unpacked** → `dist/feedback-for-llm-chrome/` (Chrome ignores the MV2
+`src/manifest.json`, so the built MV3 directory is the loadable unit).
 
-There are two checks, both run from the repo root:
+There are four checks, all run from the repo root:
 
 ```sh
 node check-hidden.mjs      # every ffab-hidden class is actually hidden
-node check-toggle.mjs      # the toolbar click always reaches the pill (or fails quietly)
+node check-toggle.mjs      # the toolbar click always reaches the pill (or fails quietly), in both API flavors
 node check-behaviour.mjs   # picking, steps, persistence, export — needs Chrome
+node check-chrome.mjs      # MV3 structure of the built Chrome bundle
 ```
 
 `check-behaviour.mjs` runs the real content script in a real DOM (headless
@@ -133,9 +160,12 @@ not a new minor. Then:
    git tag v1.1.0 && git push origin v1.1.0
    ```
 
-The workflow signs with AMO, publishes a GitHub Release, and refreshes
-`gh-pages/updates.json`. Force an update check in Firefox via `about:addons` →
-⚙️ → **Check for Updates**.
+The workflow signs with AMO, publishes a GitHub Release (`.xpi` **and** the
+unsigned Chrome zip), and refreshes `gh-pages/updates.json`. Force an update
+check in Firefox via `about:addons` → ⚙️ → **Check for Updates**.
+
+`src/manifest-chrome.json`'s version is stamped from `src/manifest.json` at
+build time — one version bump, both bundles.
 
 ### Required repo setup
 
@@ -166,3 +196,21 @@ The workflow signs with AMO, publishes a GitHub Release, and refreshes
   drawer's own markup is built with `innerHTML` from `escapeHtml`-ed values.
 - **`data_collection_permissions: { required: ["none"] }`** is injected at build
   time (AMO requires it). True here: remarks leave only via clipboard/download.
+- **One source, two runtimes.** `content.js`/`background.js`/`popup.js` are
+  cross-browser: a `const browser = globalThis.browser ?? globalThis.chrome`
+  shim covers the namespace, and `background.js` feature-detects
+  `browser.action ?? browser.browserAction` and `scripting` vs
+  `tabs.executeScript`. The onMessage reply uses `sendResponse` + `return true`
+  (a returned Promise is Chrome 122+ only). The one thing needing a real
+  per-browser mechanism is the React fiber walk: Firefox reads page expandos
+  through the Xray handle (`window.wrappedJSObject`); Chrome's isolated content
+  world can't see them at all, so the page-world probe answers over a
+  synchronous `ffab:react-req`/`ffab:react-res` CustomEvent pair.
+- **Chrome (MV3) specifics.** No signing step exists (the zip ships unsigned);
+  the background is a service worker, so the badge-flash `setTimeout` survives
+  only while the worker lives — fine for the 5s flash. `scripting` (not
+  `activeTab`) is declared, so the toolbar click can inject `content.js` into
+  already-loaded tabs exactly like on Firefox.
+- **Chrome `file://` is opt-in, unlike Firefox.** With "Allow access to file
+  URLs" enabled the pill works on local files; without it the toolbar button
+  shows the explanation popup, driven by the same `syncPopup` swap.

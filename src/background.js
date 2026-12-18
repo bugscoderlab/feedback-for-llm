@@ -3,21 +3,33 @@
  * - Toolbar click → tell the content script to toggle the pill.
  * - Content scripts report their open-remark count → toolbar badge.
  *
- * Every delivery stage logs with an "ffab:" prefix (about:debugging → Inspect
- * → Console), and a failed click flashes a code on the toolbar badge so a
- * failure is visible without devtools:
+ * Runs as an MV2 background script in Firefox and an MV3 service worker in
+ * Chrome from this same file: the two APIs this touches differ only in name —
+ * `browserAction` became `action` and `tabs.executeScript` became
+ * `scripting.executeScript` — so both are feature-detected below.
+ *
+ * Every delivery stage logs with an "ffab:" prefix (about:debugging / the
+ * service-worker console → Inspect), and a failed click flashes a code on the
+ * toolbar badge so a failure is visible without devtools:
  *   E1 = content.js injected, but the resent toggle still went unanswered
- *   E2 = the page refused the content script (about:, PDF viewer, AMO, …)
+ *   E2 = the page refused the content script (chrome://, the PDF viewer, …)
  */
+
+// Firefox exposes the promise-based `browser` namespace; Chrome only `chrome`
+// (which returns promises in MV3 when no callback is passed).
+const browser = globalThis.browser ?? globalThis.chrome;
+// MV3 renamed the toolbar-button API; both expose onClicked/setBadgeText/
+// setBadgeBackgroundColor/setPopup with the same shapes.
+const action = browser.action ?? browser.browserAction;
 
 /** A diagnostic code on the toolbar badge for ~5s, then back to the count. */
 function flashError(code) {
-  browser.browserAction.setBadgeText({ text: code });
-  browser.browserAction.setBadgeBackgroundColor({ color: "#c02b2b" });
-  setTimeout(() => browser.browserAction.setBadgeText({ text: "" }), 5000);
+  action.setBadgeText({ text: code });
+  action.setBadgeBackgroundColor({ color: "#c02b2b" });
+  setTimeout(() => action.setBadgeText({ text: "" }), 5000);
 }
 
-browser.browserAction.onClicked.addListener(async (tab) => {
+action.onClicked.addListener(async (tab) => {
   try {
     await browser.tabs.sendMessage(tab.id, { type: "ffab:toggle" });
     console.error(`ffab: toggle delivered (tab ${tab.id}, ${tab.url})`);
@@ -29,10 +41,15 @@ browser.browserAction.onClicked.addListener(async (tab) => {
     // retires any previous instance) and deliver the toggle it missed.
     console.error(`ffab: no listener (tab ${tab.id}) — ${e1.message}; injecting content.js`);
     try {
-      await browser.tabs.executeScript(tab.id, {
-        file: "/content.js",
-        runAt: "document_idle",
-      });
+      // Chrome (MV3) injects through `scripting`, Firefox (MV2) through tabs.
+      if (browser.scripting) {
+        await browser.scripting.executeScript({ target: { tabId: tab.id }, files: ["/content.js"] });
+      } else {
+        await browser.tabs.executeScript(tab.id, {
+          file: "/content.js",
+          runAt: "document_idle",
+        });
+      }
       console.error(`ffab: content.js injected (tab ${tab.id})`);
       try {
         await browser.tabs.sendMessage(tab.id, { type: "ffab:toggle" });
@@ -53,17 +70,20 @@ browser.browserAction.onClicked.addListener(async (tab) => {
 // from here, and their picks round-trip through here up to the top frame.
 const pickStates = new Map();
 
-browser.runtime.onMessage.addListener((msg, sender) => {
+browser.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg.type === "ffab:badge" && typeof msg.count === "number") {
-    browser.browserAction.setBadgeText({ text: msg.count ? String(msg.count) : "" });
-    browser.browserAction.setBadgeBackgroundColor({ color: "#4f46e5" });
+    action.setBadgeText({ text: msg.count ? String(msg.count) : "" });
+    action.setBadgeBackgroundColor({ color: "#4f46e5" });
   }
   if (msg.type === "ffab:pick-state" && sender.tab) {
     pickStates.set(sender.tab.id, { active: msg.active, mode: msg.mode });
     return;
   }
   if (msg.type === "ffab:pick-state?" && sender.tab) {
-    return Promise.resolve(pickStates.get(sender.tab.id) ?? { active: false });
+    // Answer through sendResponse + return true: the callback shape works in
+    // Firefox and every Chrome; a returned Promise is Chrome 122+ only.
+    sendResponse(pickStates.get(sender.tab.id) ?? { active: false });
+    return true;
   }
   if (msg.type === "ffab:relay-pick" && sender.tab) {
     // a subframe's pick — deliver it to the top frame's UI
@@ -74,15 +94,16 @@ browser.runtime.onMessage.addListener((msg, sender) => {
 
 browser.tabs.onRemoved.addListener((tabId) => pickStates.delete(tabId));
 
-/* Local files: Firefox never lets extension content into file:// documents —
- * no permission grants access (verified empirically against a signed permanent
- * install: "Missing host permission for the tab" with file:///* present in
- * both permissions and content_scripts.matches). The toolbar click therefore
- * can't bring out the pill there; swap the click for a popup that says so and
- * hands over the http-server workaround. Other pages keep the toggle click. */
+/* Local files: extension content cannot run in file:// documents —
+ * Firefox never allows it (no permission grants access — verified empirically
+ * against a signed permanent install), and Chrome only after the user enables
+ * "Allow access to file URLs" for the extension. Either way the toolbar click
+ * can't rely on the pill appearing there, so the click swaps for a popup that
+ * says so and hands over the http-server workaround. Other pages keep the
+ * toggle click. */
 function syncPopup(tabId, url) {
   if (!url) return;
-  browser.browserAction
+  action
     .setPopup({ tabId, popup: url.startsWith("file:") ? "popup.html" : "" })
     .catch(() => {}); // tab may already be gone
 }

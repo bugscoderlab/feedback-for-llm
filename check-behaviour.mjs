@@ -379,6 +379,19 @@ const HARNESS_JS = `
         rec().annotations[3].source === "src/components/PricingCard.tsx:42",
       JSON.stringify(rec().annotations[3]));
 
+    // Chrome's isolated content world asks the page-world probe over this
+    // CustomEvent pair (dispatch is synchronous — the answer comes back before
+    // dispatchEvent returns). Pin the wire contract both sides rely on.
+    (function () {
+      let answered = null;
+      const onRes = (e) => { if (e.detail && e.detail.id === 4242) answered = e.detail.json; };
+      document.addEventListener("ffab:react-res", onRes);
+      document.dispatchEvent(new CustomEvent("ffab:react-req", { detail: { id: 4242, el: $("react-btn") } }));
+      document.removeEventListener("ffab:react-res", onRes);
+      check("the probe answers the Chrome round-trip event",
+        !!answered && JSON.parse(answered).component === "PricingCard", String(answered));
+    })();
+
     // production minification mangles names to one-letters — those are
     // garbage and must be reported as nothing, not shown.
     click($("ffab-dr-pick"));
@@ -399,6 +412,60 @@ const HARNESS_JS = `
       $("ffab-ap-ctx").textContent);
     click($("ffab-ap-cancel"));
     await sleep(30);
+
+    // React 18 automatic JSX runtime: jsxDEV keeps the call site on
+    // fiber._debugSource rather than memoizedProps.__source.
+    click($("ffab-dr-pick"));
+    click($("react18-btn"));
+    await sleep(30);
+    check("React 18 _debugSource names the file",
+      $("ffab-ap-ctx").textContent.indexOf("⚛ SegmentViewNode") !== -1 &&
+        $("ffab-ap-ctx").textContent.indexOf("📄 src/components/CheckoutDrawer.tsx:88") !== -1,
+      $("ffab-ap-ctx").textContent);
+    click($("ffab-ap-cancel"));
+    await sleep(30);
+
+    // React 19 dropped _debugSource/__source and captures fiber._debugStack
+    // instead — resolve the first app-owned source frame, skipping runtime
+    // frames and stripping dev-server query strings (?t=…).
+    click($("ffab-dr-pick"));
+    click($("react19-btn"));
+    await sleep(30);
+    check("React 19 _debugStack names the Vite module file",
+      $("ffab-ap-ctx").textContent.indexOf("⚛ SegmentViewNode") !== -1 &&
+        $("ffab-ap-ctx").textContent.indexOf("📄 src/components/CheckoutDrawer.tsx:96") !== -1,
+      $("ffab-ap-ctx").textContent);
+    click($("ffab-ap-cancel"));
+    await sleep(30);
+
+    // Webpack dev (Next.js) eval frames carry webpack://…/./src/…?:line:col.
+    click($("ffab-dr-pick"));
+    click($("react19-webpack-btn"));
+    await sleep(30);
+    check("React 19 _debugStack names the webpack source file",
+      $("ffab-ap-ctx").textContent.indexOf("📄 src/components/CheckoutDrawer.tsx:54") !== -1,
+      $("ffab-ap-ctx").textContent);
+    click($("ffab-ap-cancel"));
+    await sleep(30);
+
+    // Firefox/Safari format React 19 frames as fn@url:line:col (no parens).
+    click($("ffab-dr-pick"));
+    click($("react19-ff-btn"));
+    await sleep(30);
+    check("React 19 _debugStack parses Firefox fn@url frames",
+      $("ffab-ap-ctx").textContent.indexOf("📄 src/components/CheckoutDrawer.tsx:42") !== -1,
+      $("ffab-ap-ctx").textContent);
+    click($("ffab-ap-cancel"));
+    await sleep(30);
+
+    // A hashed runtime chunk URL is not a source file — report nothing rather
+    // than sending the agent hunting through _next/static/chunks.
+    (function () {
+      const raw = window.__ffabReactInfo($("react19-chunk-btn"));
+      const info = raw ? JSON.parse(raw) : null;
+      check("React 19 chunk-only stacks do not report bundle files",
+        !!info && info.component === "SegmentViewNode" && !info.source, String(raw));
+    })();
     click($("ffab-fab")); // put the drawer back as it was
     await sleep(30);
 
@@ -621,6 +688,11 @@ function harnessHtml() {
   </div>
   <div class="card">
     <button id="react-btn">React button</button>
+    <button id="react18-btn">React 18 button</button>
+    <button id="react19-btn">React 19 button</button>
+    <button id="react19-webpack-btn">React 19 webpack button</button>
+    <button id="react19-ff-btn">React 19 Firefox button</button>
+    <button id="react19-chunk-btn">React 19 chunk button</button>
     <button id="min-btn">Minified button</button>
     <button id="data-btn" data-component="src/components/DataBtn.tsx">Data button</button>
   </div>
@@ -628,9 +700,11 @@ function harnessHtml() {
     // Stand in for React: pin fibers on the buttons exactly the way React
     // does (__reactFiber$<random>), so describeElement's fiber walk reads
     // something real. react-btn is a dev build (real name + __source);
+    // react18-btn uses fiber._debugSource; react19-* use fiber._debugStack;
     // min-btn is a production build (names minified to one-letters).
     (function () {
       function PricingCard() {}
+      function SegmentViewNode() {}
       function t() {}
       function e() {}
       var rb = document.getElementById("react-btn");
@@ -641,6 +715,64 @@ function harnessHtml() {
         return: null,
       };
       rb["__reactFiber$test"] = host;
+      var r18 = document.getElementById("react18-btn");
+      var h18 = { type: "button", memoizedProps: {}, return: null };
+      h18.return = {
+        type: SegmentViewNode,
+        memoizedProps: {},
+        _debugSource: { fileName: "src/components/CheckoutDrawer.tsx", lineNumber: 88 },
+        return: null,
+      };
+      r18["__reactFiber$test"] = h18;
+      var r19 = document.getElementById("react19-btn");
+      var h19 = { type: "button", memoizedProps: {}, return: null };
+      h19.return = {
+        type: SegmentViewNode,
+        memoizedProps: {},
+        _debugStack: { stack:
+          "Error: react-stack-top-frame\\n" +
+          "    at jsxDEV (http://localhost:5173/node_modules/.vite/deps/react_jsx-dev-runtime.js?v=abc123:45:10)\\n" +
+          "    at SegmentViewNode (http://localhost:5173/src/components/CheckoutDrawer.tsx?t=172:96:12)\\n" +
+          "    at renderWithHooks (http://localhost:5173/node_modules/.vite/deps/chunk-XYZ.js?v=abc123:111:20)" },
+        return: null,
+      };
+      r19["__reactFiber$test"] = h19;
+      var r19w = document.getElementById("react19-webpack-btn");
+      var h19w = { type: "button", memoizedProps: {}, return: null };
+      h19w.return = {
+        type: SegmentViewNode,
+        memoizedProps: {},
+        _debugStack: { stack:
+          "Error: react-stack-top-frame\\n" +
+          "    at jsxDEV (http://localhost:3000/_next/static/chunks/webpack.js:1:1)\\n" +
+          "    at SegmentViewNode (webpack://_N_E/./src/components/CheckoutDrawer.tsx?:54:9)" },
+        return: null,
+      };
+      r19w["__reactFiber$test"] = h19w;
+      var r19ff = document.getElementById("react19-ff-btn");
+      var h19ff = { type: "button", memoizedProps: {}, return: null };
+      h19ff.return = {
+        type: SegmentViewNode,
+        memoizedProps: {},
+        _debugStack: { stack:
+          "jsxDEV@http://localhost:5173/node_modules/.vite/deps/react_jsx-dev-runtime.js:45:10\\n" +
+          "SegmentViewNode@http://localhost:5173/src/components/CheckoutDrawer.tsx:42:7\\n" +
+          "@http://localhost:5173/src/main.tsx:5:1" },
+        return: null,
+      };
+      r19ff["__reactFiber$test"] = h19ff;
+      var r19c = document.getElementById("react19-chunk-btn");
+      var h19c = { type: "button", memoizedProps: {}, return: null };
+      h19c.return = {
+        type: SegmentViewNode,
+        memoizedProps: {},
+        _debugStack: { stack:
+          "Error: react-stack-top-frame\\n" +
+          "    at jsxDEV (http://localhost:3000/_next/static/chunks/webpack.js:1:1)\\n" +
+          "    at SegmentViewNode (http://localhost:3000/_next/static/chunks/_0abc123._.js:120:4)" },
+        return: null,
+      };
+      r19c["__reactFiber$test"] = h19c;
       var mb = document.getElementById("min-btn");
       var mhost = { type: "button", memoizedProps: {}, return: null };
       mhost.return = { type: t, memoizedProps: {}, return: { type: e, memoizedProps: {}, return: null } };

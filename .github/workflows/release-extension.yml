@@ -124,12 +124,15 @@ jobs:
           set -euo pipefail
           tag="${{ steps.rel.outputs.tag }}"
           xpi="dist/signed/${{ steps.info.outputs.artifactBase }}-${{ steps.info.outputs.version }}.xpi"
+          chrome_zip="dist/${{ steps.info.outputs.artifactBase }}-chrome-${{ steps.info.outputs.version }}.zip"
+          # Chrome has no signing step — the unsigned MV3 bundle ships as-is
+          # for the Chrome Web Store upload or unpacked sideloading.
           if gh release view "$tag" >/dev/null 2>&1; then
-            gh release upload "$tag" "$xpi" --clobber
+            gh release upload "$tag" "$xpi" "$chrome_zip" --clobber
           else
-            gh release create "$tag" "$xpi" \
+            gh release create "$tag" "$xpi" "$chrome_zip" \
               --title "$tag" \
-              --notes "Feedback for LLM $tag - signed, self-updating Firefox extension."
+              --notes "Feedback for LLM $tag — signed, self-updating Firefox extension; unsigned Chrome (MV3) bundle for the Web Store upload."
           fi
 
       - name: Generate update manifest
