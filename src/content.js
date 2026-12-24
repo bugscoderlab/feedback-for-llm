@@ -540,6 +540,7 @@
         <button class="ffab-ed-tool" data-ed="undo" title="Undo the last stroke">↩ Undo</button>
         <button class="ffab-ed-tool" data-ed="clear" title="Remove all strokes">🗑 Clear</button>
         <span class="ffab-ed-gap"></span>
+        <span class="ffab-ed-hint" id="ffab-ed-hint"></span>
         <button class="ffab-btn ffab-ghost" data-ed="cancel">Cancel</button>
         <button class="ffab-btn ffab-primary" data-ed="save">💾 Save</button>
       </div>
@@ -1779,6 +1780,15 @@
     return out;
   }
 
+  // Per-tool one-liner so the toolbar always says what the tool expects next.
+  const ED_HINTS = {
+    pen: "Drag on the image to draw",
+    arrow: "Drag from where → to what you're pointing at",
+    rect: "Drag around the area to box it",
+    blur: "Drag over what to hide",
+    text: "Click where the label goes — Enter commits",
+  };
+
   function openEditor(i) {
     const s = shots[i];
     if (!s) return;
@@ -1817,6 +1827,7 @@
       edDrawing = null;
       edTextRestore = null;
       edRedraw();
+      $("ffab-ed-hint").textContent = ED_HINTS[edState.tool];
       show($("ffab-editor"));
       editing = i;
     };
@@ -1924,6 +1935,7 @@
     if (e.target !== $("ffab-ed-canvas")) return;
     if (edState.tool === "text") {
       commitEdText(); // settle any open input first — blur ordering is unreliable
+      e.preventDefault(); // keep focus on the label input: the pointerdown default would steal it back
       const p = edPos(e);
       const inp = $("ffab-ed-text");
       // clicking an existing label reopens it for editing (Esc restores it)
@@ -1958,6 +1970,7 @@
       show(inp);
       inp.focus();
       if (edTextRestore) inp.select();
+      if (document.activeElement !== inp) inp.focus(); // some browsers need a second nudge
       return;
     }
     e.preventDefault();
@@ -2048,6 +2061,7 @@
       const act = b.dataset.ed;
       if (act === "pen" || act === "arrow" || act === "rect" || act === "blur" || act === "text") {
         edState.tool = act;
+        $("ffab-ed-hint").textContent = ED_HINTS[act];
         document
           .querySelectorAll("#ffab-editor [data-ed].ffab-ed-tool")
           .forEach((x) => x.classList.toggle("ffab-on", x === b));

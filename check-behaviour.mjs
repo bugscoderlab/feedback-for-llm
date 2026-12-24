@@ -875,6 +875,10 @@ const HARNESS_JS = `
     };
     document.querySelector('#ffab-editor [data-ed="text"]').click();
     pe3("pointerdown", 20, 60);
+    check("the toolbar guides the text tool",
+      $("ffab-ed-hint").textContent.indexOf("Click") !== -1 &&
+        document.activeElement === $("ffab-ed-text"),
+      $("ffab-ed-hint").textContent);
     check("the text box explains how to commit",
       $("ffab-ed-text").placeholder.toLowerCase().indexOf("enter") !== -1);
     $("ffab-ed-text").value = "blur-commit";

@@ -98,6 +98,15 @@
 #ffab-editor .ffab-ed-tool.ffab-on { background: #4f46e5; color: #ffffff; }
 #ffab-editor .ffab-ed-sep { width: 1px; height: 18px; background: #3a4356; margin: 0 5px; flex: none; }
 #ffab-editor .ffab-ed-gap { flex: 1; }
+#ffab-editor .ffab-ed-hint {
+  font-size: 11.5px;
+  color: #9aa3b5;
+  padding: 0 8px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 40%;
+}
 #ffab-editor .ffab-ed-color {
   width: 20px;
   height: 20px;
