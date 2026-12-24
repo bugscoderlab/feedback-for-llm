@@ -54,9 +54,9 @@ comments in `background.js` and `content.js`.
   outline** drawn at its recorded pick-time rect — page coordinates for flow
   content, viewport coordinates for elements under a `position:fixed`
   ancestor (drawers, modals) — so scrolling and layout shifts cannot strand
-  the indicator. A drawer checkbox turns both layers off and on; the choice
-  persists. Remarks persist per page in `browser.storage.local` (survive
-  reloads and browser restarts).
+  the indicator. Two drawer checkboxes turn the badges and the outlines off
+  and on independently; the choices persist. Remarks persist per page in
+  `browser.storage.local` (survive reloads and browser restarts).
 - **Drawer** — every remark with *locate* (scrolls to the element and flashes
   it), *resolve/reopen*, and *delete*; every step with *locate* and *drop*.
   Footer accepts a raw CSS selector pasted from Firefox Inspect. **🗑 Clear all**

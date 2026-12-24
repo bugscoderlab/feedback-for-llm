@@ -498,12 +498,16 @@ body.ffab-stepping #ffab-highlight {
   gap: 8px;
   flex-wrap: wrap;
 }
-/* The on-page indicator switch: number badges + outlines on picked elements. */
+/* The on-page indicator switches: number badges and element outlines,
+   independent of each other. */
 #ffab-drawer .ffab-dr-opts {
   padding: 8px 16px 10px;
   border-bottom: 1px solid #e3e6ec;
   font-size: 12px;
   color: #5a6478;
+  display: flex;
+  gap: 16px;
+  flex-wrap: wrap;
 }
 #ffab-drawer .ffab-dr-opts label {
   display: flex;

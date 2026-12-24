@@ -344,10 +344,11 @@
   // change the layout, and it keeps one UI review per screen)
   const pageKey = `${location.origin}${location.pathname.replace(/\/+$/, "")}`;
   const storageKey = `ffab:${pageKey}`;
-  // UI preference, shared across pages: whether picked elements wear their
-  // number badge + outline on the page at all.
+  // UI preferences, shared across pages: whether picked elements wear their
+  // number badge and/or their outline on the page. Each is its own switch.
   const settingsKey = "ffab:settings";
-  let showHighlights = true;
+  let showBadges = true;
+  let showOutlays = true;
 
   let annotations = [];
   let seq = 1;
@@ -380,11 +381,15 @@
     }
     try {
       const s = await browser.storage.local.get(settingsKey);
-      if (s[settingsKey] && typeof s[settingsKey].showHighlights === "boolean") {
-        showHighlights = s[settingsKey].showHighlights;
+      const st = s[settingsKey];
+      if (st && typeof st === "object") {
+        // Records written by ≤ v1.12.2 carried one showHighlights switch —
+        // it maps onto both new switches when the split keys are absent.
+        showBadges = typeof st.showBadges === "boolean" ? st.showBadges : st.showHighlights !== false;
+        showOutlays = typeof st.showOutlays === "boolean" ? st.showOutlays : st.showHighlights !== false;
       }
     } catch {
-      /* settings unavailable — keep the default */
+      /* settings unavailable — keep the defaults */
     }
     loaded = true;
     if (dirty) return; // the reviewer got there first — their state wins
@@ -394,7 +399,8 @@
     review = rec?.review ?? "";
     shots = Array.isArray(rec?.shots) ? rec.shots : [];
     seq = rec?.seq ?? annotations.reduce((m, a) => Math.max(m, a.num || 0), 0) + 1;
-    $("ffab-dr-showhl").checked = showHighlights;
+    $("ffab-dr-showbadge").checked = showBadges;
+    $("ffab-dr-showbox").checked = showOutlays;
     render();
   }
 
@@ -493,7 +499,8 @@
         </div>
       </div>
       <div class="ffab-dr-opts">
-        <label><input type="checkbox" id="ffab-dr-showhl" checked> Number &amp; outline on picked elements</label>
+        <label><input type="checkbox" id="ffab-dr-showbadge" checked> Number badges</label>
+        <label><input type="checkbox" id="ffab-dr-showbox" checked> Element outlines</label>
       </div>
       <div class="ffab-dr-steps ffab-hidden" id="ffab-dr-steps"></div>
       <div class="ffab-dr-review ffab-hidden" id="ffab-dr-review">
@@ -1327,7 +1334,7 @@
   function renderOverlays() {
     const box = $("ffab-boxes");
     box.innerHTML = "";
-    if (!showHighlights) return;
+    if (!showOutlays) return;
     const paint = (entry, cls) => {
       const b = entryBox(entry);
       if (!b || offScreen(b)) return;
@@ -1346,7 +1353,7 @@
   function renderMarkers() {
     const box = $("ffab-markers");
     box.innerHTML = "";
-    if (!showHighlights) return;
+    if (!showBadges) return;
     const paint = (entry, cls, text, title, onClick, sel) => {
       const b = entryBox(entry);
       if (!b) return;
@@ -1706,17 +1713,21 @@
   $("ffab-dr-shot").addEventListener("click", () =>
     pickMode === "region" ? stopPicking() : startPicking("region")
   );
-  // On-page indicators: number badges + outlines. Off hides both layers but
-  // leaves the drawer untouched — the choice persists across pages and restarts.
-  $("ffab-dr-showhl").addEventListener("change", async () => {
-    showHighlights = $("ffab-dr-showhl").checked;
+  // On-page indicators, two independent switches: the number badges and the
+  // element outlines. Off hides that layer but leaves the drawer untouched —
+  // the choices persist across pages and restarts.
+  $("ffab-dr-showbadge").addEventListener("change", persistIndicators);
+  $("ffab-dr-showbox").addEventListener("change", persistIndicators);
+  async function persistIndicators() {
+    showBadges = $("ffab-dr-showbadge").checked;
+    showOutlays = $("ffab-dr-showbox").checked;
     try {
-      await browser.storage.local.set({ [settingsKey]: { showHighlights } });
+      await browser.storage.local.set({ [settingsKey]: { showBadges, showOutlays } });
     } catch {
-      /* preference lost for the session — the toggle still works */
+      /* preference lost for the session — the toggles still work */
     }
     render();
-  });
+  }
   // The review is typed straight into the static box: the words live in `review`
   // as they are typed (so Copy/export is never stale), and persistence is
   // debounced so a sentence is not one storage write per keystroke.

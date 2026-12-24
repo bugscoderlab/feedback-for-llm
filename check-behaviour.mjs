@@ -657,24 +657,30 @@ const HARNESS_JS = `
     window.scrollTo(0, 0);
     await sleep(30);
 
-    // 7j. the on-page indicator switch: one checkbox hides/restores BOTH the
-    //     number badges and the outlines, and the choice persists in storage.
-    check("badges and outlines show by default",
-      document.querySelectorAll("#ffab-markers .ffab-marker").length === 4 &&
-      document.querySelectorAll("#ffab-boxes .ffab-box").length === 4);
-    $("ffab-dr-showhl").checked = false;
-    $("ffab-dr-showhl").dispatchEvent(new Event("change", { bubbles: true }));
+    // 7j. the on-page indicator switches: badges and outlines toggle
+    //     independently, and each choice persists in storage.
+    const badgeCount = () => document.querySelectorAll("#ffab-markers .ffab-marker").length;
+    const boxCount = () => document.querySelectorAll("#ffab-boxes .ffab-box").length;
+    check("badges and outlines show by default", badgeCount() === 4 && boxCount() === 4);
+    $("ffab-dr-showbadge").checked = false;
+    $("ffab-dr-showbadge").dispatchEvent(new Event("change", { bubbles: true }));
     await sleep(40);
-    check("disabling hides badges and outlines",
-      document.querySelectorAll("#ffab-markers .ffab-marker").length === 0 &&
-      document.querySelectorAll("#ffab-boxes .ffab-box").length === 0);
-    check("the choice persists", window.__store()["ffab:settings"]?.showHighlights === false);
-    $("ffab-dr-showhl").checked = true;
-    $("ffab-dr-showhl").dispatchEvent(new Event("change", { bubbles: true }));
+    check("the badge switch hides only the badges", badgeCount() === 0 && boxCount() === 4);
+    check("the badge choice persists",
+      window.__store()["ffab:settings"]?.showBadges === false &&
+        window.__store()["ffab:settings"]?.showOutlays === true);
+    $("ffab-dr-showbox").checked = false;
+    $("ffab-dr-showbox").dispatchEvent(new Event("change", { bubbles: true }));
     await sleep(40);
-    check("re-enabling brings both back",
-      document.querySelectorAll("#ffab-markers .ffab-marker").length === 4 &&
-      document.querySelectorAll("#ffab-boxes .ffab-box").length === 4);
+    check("the outline switch hides only the outlines", badgeCount() === 0 && boxCount() === 0);
+    $("ffab-dr-showbox").checked = true;
+    $("ffab-dr-showbox").dispatchEvent(new Event("change", { bubbles: true }));
+    await sleep(40);
+    check("the outlines come back independently", badgeCount() === 0 && boxCount() === 4);
+    $("ffab-dr-showbadge").checked = true;
+    $("ffab-dr-showbadge").dispatchEvent(new Event("change", { bubbles: true }));
+    await sleep(40);
+    check("re-enabling the badges restores both", badgeCount() === 4 && boxCount() === 4);
 
     // 8. the brief
     click($("ffab-dr-copy"));
