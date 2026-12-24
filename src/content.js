@@ -279,7 +279,9 @@
       lastQuery = now;
       try {
         const st = await browser.runtime.sendMessage({ type: "ffab:pick-state?" });
-        armed = st && st.active ? st.mode : null;
+        // Region drags cannot be relayed into subframes (coordinates would have
+        // to be composed across origins), so frames stand down for that mode.
+        armed = st && st.active && st.mode !== "region" ? st.mode : null;
         if (!armed) h.style.display = "none";
       } catch {
         armed = null;
@@ -345,6 +347,9 @@
   let seq = 1;
   // elements flagged for removal — a plain hit-list, no note, no status
   let basket = [];
+  // region screenshots: { id, at, rect {left,top,width,height} (CSS px,
+  // viewport-relative at capture), url, note, image (PNG data URL) }
+  let shots = [];
   // the walkthrough: the ordered run of elements the reviewer clicked through to
   // reach the problem, plus the prose that explains it. Positional rather than
   // numbered — step 2 is the second pick, so deleting one renumbers the rest.
@@ -373,6 +378,7 @@
     basket = rec?.basket ?? [];
     steps = rec?.steps ?? [];
     review = rec?.review ?? "";
+    shots = Array.isArray(rec?.shots) ? rec.shots : [];
     seq = rec?.seq ?? annotations.reduce((m, a) => Math.max(m, a.num || 0), 0) + 1;
     render();
   }
@@ -382,7 +388,7 @@
     if (!loaded) return; // never write a record we have not read yet
     try {
       await browser.storage.local.set({
-        [storageKey]: { annotations, seq, basket, steps, review },
+        [storageKey]: { annotations, seq, basket, steps, review, shots },
       });
     } catch {
       // storage full or unavailable — remarks still live for this session
@@ -393,6 +399,7 @@
 
   const UI = [
     "ffab-highlight",
+    "ffab-region",
     "ffab-pop",
     "ffab-drawer",
     "ffab-fab",
@@ -401,6 +408,7 @@
     "ffab-marker",
     "ffab-dr-steps",
     "ffab-dr-review",
+    "ffab-dr-shots",
   ];
 
   // Adopt a clean slate before injecting, covering whatever the teardown above
@@ -418,6 +426,7 @@
   const root = document.createElement("div");
   root.innerHTML = `
     <div id="ffab-highlight" class="ffab-hidden"></div>
+    <div id="ffab-region" class="ffab-hidden"></div>
     <div id="ffab-pop" class="ffab-hidden">
       <div class="ffab-ctx" id="ffab-ap-ctx"></div>
       <div class="ffab-sel" id="ffab-ap-sel"></div>
@@ -441,6 +450,9 @@
       </div>
       <div class="ffab-dr-walk">
         <button class="ffab-btn ffab-step" id="ffab-dr-step">🧭 Record steps</button>
+      </div>
+      <div class="ffab-dr-shot">
+        <button class="ffab-btn ffab-shot" id="ffab-dr-shot" title="Drag a rectangle over part of the page to screenshot it">📷 Screenshot region</button>
       </div>
       <div class="ffab-dr-actions">
         <button class="ffab-btn ffab-ghost" id="ffab-dr-copy">📋 Copy</button>
@@ -470,6 +482,7 @@
         <textarea id="ffab-dr-review-note" placeholder="What you were doing, what you expected, what happened — the agent reads this above your remarks."></textarea>
       </div>
       <div class="ffab-dr-basket ffab-hidden" id="ffab-dr-basket"></div>
+      <div class="ffab-dr-shots ffab-hidden" id="ffab-dr-shots"></div>
       <div class="ffab-dr-list" id="ffab-dr-list"></div>
       <div class="ffab-dr-manual">
         <input id="ffab-dr-sel-input" placeholder="…or paste a CSS selector (from Firefox Inspect)">
@@ -496,7 +509,7 @@
 
   /* ---------------- picking ---------------- */
 
-  let pickMode = null; // null | "remark" | "multi" | "remove" | "step"
+  let pickMode = null; // null | "remark" | "multi" | "remove" | "step" | "region"
   let pendingTarget = null; // {selector, label, content, docCtx} while the popover is open
   let pendingTargets = []; // the run of elements collected in "multi" mode, all sharing one note
   let runExpanded = false; // picked-so-far list: compact chip vs full list
@@ -539,6 +552,8 @@
     hoverEl = null;
     layerStack = [];
     pickLevel = 0;
+    regionAnchor = null;
+    hide($("ffab-region"));
     document.body.classList.remove("ffab-annotating", "ffab-removing", "ffab-stepping");
     $("ffab-fab").classList.remove("ffab-picking");
     setPickButtons();
@@ -547,16 +562,18 @@
     broadcastPickState();
   }
 
-  /** Reflect the armed pick mode on all four picker buttons (label + pressed style). */
+  /** Reflect the armed pick mode on all five picker buttons (label + pressed style). */
   function setPickButtons() {
     const pick = $("ffab-dr-pick");
     const multi = $("ffab-dr-multi");
     const del = $("ffab-dr-del");
     const step = $("ffab-dr-step");
+    const shot = $("ffab-dr-shot");
     pick.classList.toggle("ffab-on", pickMode === "remark");
     multi.classList.toggle("ffab-on", pickMode === "multi");
     del.classList.toggle("ffab-on", pickMode === "remove");
     step.classList.toggle("ffab-on", pickMode === "step");
+    shot.classList.toggle("ffab-on", pickMode === "region");
     pick.textContent =
       pickMode === "remark" ? "🎯 Click an element… (Tab/[ up · Esc)" : "🎯 Pick element";
     multi.textContent =
@@ -569,6 +586,10 @@
       pickMode === "step"
         ? "🧭 Click each step… (Tab/[ up · Esc)"
         : "🧭 Record steps";
+    shot.textContent =
+      pickMode === "region"
+        ? "📷 Drag a region… (Esc)"
+        : "📷 Screenshot region";
   }
 
   function inUI(node) {
@@ -607,6 +628,12 @@
   function onPickHover(e) {
     if (!pickMode) return;
     lastPointer = { x: e.clientX, y: e.clientY };
+    if (pickMode === "region") {
+      // Region mode drags its own overlay — the element highlight would only
+      // flicker under the cursor.
+      hide($("ffab-highlight"));
+      return;
+    }
     if (inUI(e.target)) {
       hide($("ffab-highlight"));
       return;
@@ -640,6 +667,7 @@
 
   async function onPickClick(e) {
     if (!pickMode) return;
+    if (pickMode === "region") return; // region mode ends on mouseup, not click
     if (inUI(e.target)) return; // let UI clicks through
     e.preventDefault();
     e.stopPropagation();
@@ -670,6 +698,107 @@
     openPopover(x, y);
   }
   document.addEventListener("click", onPickClick, true);
+
+  /* ---------------- region screenshots ---------------- */
+
+  // Drag a rectangle; on mouseup the visible tab is captured (by the
+  // background — content scripts cannot read page pixels) and the rectangle is
+  // cropped out of it at devicePixelRatio sharpness. Coordinates stay
+  // viewport-relative between drag and capture, so no scrolling may intervene;
+  // anything below the fold is simply outside the capturable area.
+  let regionAnchor = null; // mousedown point (clientX/Y) while dragging
+
+  function onRegionDown(e) {
+    if (pickMode !== "region" || e.button !== 0 || inUI(e.target)) return;
+    regionAnchor = { x: e.clientX, y: e.clientY };
+    const r = $("ffab-region");
+    r.style.left = `${e.clientX}px`;
+    r.style.top = `${e.clientY}px`;
+    r.style.width = "0px";
+    r.style.height = "0px";
+    show(r);
+  }
+
+  function onRegionMove(e) {
+    if (pickMode !== "region" || !regionAnchor) return;
+    e.preventDefault();
+    const r = $("ffab-region");
+    r.style.left = `${Math.min(regionAnchor.x, e.clientX)}px`;
+    r.style.top = `${Math.min(regionAnchor.y, e.clientY)}px`;
+    r.style.width = `${Math.abs(e.clientX - regionAnchor.x)}px`;
+    r.style.height = `${Math.abs(e.clientY - regionAnchor.y)}px`;
+  }
+
+  function onRegionUp(e) {
+    if (pickMode !== "region" || !regionAnchor) return;
+    e.preventDefault();
+    const rect = {
+      left: Math.min(regionAnchor.x, e.clientX),
+      top: Math.min(regionAnchor.y, e.clientY),
+      width: Math.abs(e.clientX - regionAnchor.x),
+      height: Math.abs(e.clientY - regionAnchor.y),
+    };
+    regionAnchor = null;
+    hide($("ffab-region"));
+    if (rect.width < 8 || rect.height < 8) return; // a stray click, not a region
+    finishRegion(rect);
+  }
+
+  document.addEventListener("mousedown", onRegionDown, true);
+  document.addEventListener("mousemove", onRegionMove, true);
+  document.addEventListener("mouseup", onRegionUp, true);
+
+  async function finishRegion(rect) {
+    stopPicking(); // disarm before the async capture — a second drag must not start
+    setDrawerOpen(true);
+    const image = await captureRegion(rect);
+    if (!image) {
+      flashButton($("ffab-dr-shot"), "⚠ Capture failed", false);
+      return;
+    }
+    shots.push({ id: seq++, at: new Date().toISOString(), rect, url: location.href, note: "", image });
+    await save();
+    render();
+    flashButton($("ffab-dr-shot"), "✓ Screenshot saved", true);
+  }
+
+  async function captureRegion(rect) {
+    let dataUrl = null;
+    try {
+      const res = await browser.runtime.sendMessage({ type: "ffab:capture" });
+      dataUrl = res && res.dataUrl;
+    } catch {
+      /* background unreachable — reported below */
+    }
+    if (!dataUrl) return null;
+    return cropImage(dataUrl, rect);
+  }
+
+  function cropImage(dataUrl, rect) {
+    return new Promise((resolve) => {
+      const img = new Image();
+      img.onload = () => {
+        try {
+          // captureVisibleTab returns device pixels; CSS-pixel rects scale by DPR.
+          const scale = img.naturalWidth / Math.max(1, innerWidth);
+          const sx = Math.max(0, Math.round(rect.left * scale));
+          const sy = Math.max(0, Math.round(rect.top * scale));
+          const sw = Math.min(img.naturalWidth - sx, Math.round(rect.width * scale));
+          const sh = Math.min(img.naturalHeight - sy, Math.round(rect.height * scale));
+          if (sw < 4 || sh < 4) return resolve(null);
+          const c = document.createElement("canvas");
+          c.width = sw;
+          c.height = sh;
+          c.getContext("2d").drawImage(img, sx, sy, sw, sh, 0, 0, sw, sh);
+          resolve(c.toDataURL("image/png"));
+        } catch {
+          resolve(null);
+        }
+      };
+      img.onerror = () => resolve(null);
+      img.src = dataUrl;
+    });
+  }
 
   function onKeydown(e) {
     if ((e.key === "Tab" || e.key === "[" || e.key === "]") && pickMode) {
@@ -1176,7 +1305,7 @@
 
   /** Clear all is offered only when there is something to clear. */
   function syncClearAll() {
-    const any = !!(annotations.length || basket.length || steps.length || review.trim());
+    const any = !!(annotations.length || basket.length || steps.length || review.trim() || shots.length);
     if (!any) closeAsk(); // a hidden button must not come back with its ask open
     $("ffab-dr-clear").classList.toggle("ffab-hidden", !any);
   }
@@ -1213,6 +1342,7 @@
     const removing = pickMode === "remove";
     const stepping = pickMode === "step";
     const multi = pickMode === "multi";
+    const region = pickMode === "region";
     const open = annotations.filter((a) => a.status === "open").length;
     // While removal-/step-/multi-picking, the FAB becomes that run's live
     // counter — the drawer is hidden at that point, so it is the only running
@@ -1223,14 +1353,18 @@
         ? "🧭 Steps"
         : multi
           ? "🎯 Picking"
-          : "📝 Feedback";
+          : region
+            ? "📷 Region"
+            : "📝 Feedback";
     $("ffab-cnt").textContent = removing
       ? basket.length
       : stepping
         ? steps.length
         : multi
           ? pendingTargets.length
-          : open;
+          : region
+            ? shots.length
+            : open;
     syncClearAll();
     try {
       browser.runtime.sendMessage({ type: "ffab:badge", count: open });
@@ -1262,7 +1396,7 @@
       </div>`;
           })
           .join("")
-      : `<div class="ffab-dr-empty">No remarks yet.<br>Click <b>🎯 Pick element</b>, then click anything — a field, a column, a button — and write what you want changed.<br><br>To explain the run that got you here, use <b>🧭 Record steps</b> — click element after element, then Esc and write your review.<br><br>To delete elements instead, use <b>🚫 Remove element</b> — picks drop straight into the removal basket.<br><br>To say the same thing about a whole group, use <b>🎯 Pick several</b> — click each element, press Esc, and write the note once; it lands on each as its own remark.<br><br>Or paste a CSS selector from Firefox Inspect below.</div>`;
+      : `<div class="ffab-dr-empty">No remarks yet.<br>Click <b>🎯 Pick element</b>, then click anything — a field, a column, a button — and write what you want changed.<br><br>To explain the run that got you here, use <b>🧭 Record steps</b> — click element after element, then Esc and write your review.<br><br>To delete elements instead, use <b>🚫 Remove element</b> — picks drop straight into the removal basket.<br><br>To say the same thing about a whole group, use <b>🎯 Pick several</b> — click each element, press Esc, and write the note once; it lands on each as its own remark.<br><br>To show instead of tell, use <b>📷 Screenshot region</b> — drag a rectangle and the shot is saved with your note.<br><br>Or paste a CSS selector from Firefox Inspect below.</div>`;
 
     list.querySelectorAll("button").forEach((b) =>
       b.addEventListener("click", async () => {
@@ -1281,6 +1415,7 @@
 
     renderSteps();
     renderBasket();
+    renderShots();
     renderRun();
 
     renderMarkers();
@@ -1376,6 +1511,59 @@
     );
   }
 
+  /* ---------------- region screenshots (drawer) ---------------- */
+
+  /* Thumbnails + per-shot notes. The PNG travels inside the record (storage,
+     JSON export, paste-back Load), so a shot taken on one machine shows up
+     with its note wherever the record is loaded. Notes persist debounced and
+     never trigger a re-render while focused — typing must not fight render(). */
+  function renderShots() {
+    const box = $("ffab-dr-shots");
+    box.classList.toggle("ffab-hidden", !shots.length);
+    if (!shots.length) {
+      box.innerHTML = "";
+      return;
+    }
+    box.innerHTML =
+      `<div class="ffab-sh-head">
+         <span class="ffab-sh-title">📷 Region screenshots (${shots.length})</span>
+         <button class="ffab-sh-clear" data-act="shots-clear">clear</button>
+       </div>` +
+      shots
+        .map(
+          (s, i) => `
+      <div class="ffab-shot-row">
+        <img class="ffab-shot-img" data-act="shot-zoom" data-i="${i}" src="${s.image}" alt="region ${i + 1}" title="Click to enlarge">
+        <div class="ffab-shot-main">
+          <span class="ffab-shot-meta">${Math.round(s.rect.width)}×${Math.round(s.rect.height)} · ${escapeHtml(s.url)}</span>
+          <input class="ffab-shot-note" data-i="${i}" placeholder="What should the agent notice here?" value="${escapeHtml(s.note)}">
+        </div>
+        <button class="ffab-bk-x" data-act="shot-del" data-i="${i}" title="Delete screenshot">✕</button>
+      </div>`
+        )
+        .join("");
+
+    box.querySelectorAll("button").forEach((b) =>
+      b.addEventListener("click", async () => {
+        if (b.dataset.act === "shot-del") shots.splice(+b.dataset.i, 1);
+        else if (b.dataset.act === "shots-clear") shots = [];
+        await save();
+        render();
+      })
+    );
+    box.querySelectorAll(".ffab-shot-img").forEach((img) =>
+      img.addEventListener("click", () => img.classList.toggle("ffab-shot-big"))
+    );
+    box.querySelectorAll(".ffab-shot-note").forEach((inp) =>
+      inp.addEventListener("input", () => {
+        shots[+inp.dataset.i].note = inp.value;
+        syncClearAll();
+        clearTimeout(inp.__ffabSave);
+        inp.__ffabSave = setTimeout(save, 300);
+      })
+    );
+  }
+
   /* ---------------- pill / drawer wiring ---------------- */
 
   // The toolbar button puts only the pill on the page; the drawer opens from the
@@ -1414,6 +1602,9 @@
   );
   $("ffab-dr-step").addEventListener("click", () =>
     pickMode === "step" ? stopPicking() : startPicking("step")
+  );
+  $("ffab-dr-shot").addEventListener("click", () =>
+    pickMode === "region" ? stopPicking() : startPicking("region")
   );
   // The review is typed straight into the static box: the words live in `review`
   // as they are typed (so Copy/export is never stale), and persistence is
@@ -1510,7 +1701,8 @@
       `Page: ${pageKey}`,
       `Exported: ${new Date().toLocaleString()} · ${open.length} open remark(s), ${annotations.length} total` +
         (steps.length ? ` · ${steps.length} step(s) to reproduce` : "") +
-        (basket.length ? ` · ${basket.length} element(s) to remove` : ""),
+        (basket.length ? ` · ${basket.length} element(s) to remove` : "") +
+        (shots.length ? ` · ${shots.length} screenshot(s)` : ""),
       "",
     ];
     // The run that got the reviewer here comes first, so the agent reads the
@@ -1538,6 +1730,17 @@
         L.push(`- \`${b.selector}\`${b.label ? ` — ${b.label}` : ""}`);
       });
       L.push("");
+    }
+    if (shots.length) {
+      // Embedded as data URLs so the image travels with the brief wherever the
+      // markdown is pasted — an LLM agent reads it inline, no attachments.
+      L.push(`## Screenshots`, "");
+      shots.forEach((s, i) => {
+        L.push(
+          `${i + 1}. ${s.note || "(no note)"} — ${Math.round(s.rect.width)}×${Math.round(s.rect.height)} · ${s.url}`
+        );
+        L.push("", `![region ${i + 1}](${s.image})`, "");
+      });
     }
     L.push(
       "---",
@@ -1623,6 +1826,7 @@
     annotations = [];
     basket = [];
     steps = [];
+    shots = [];
     review = "";
     seq = 1;
     $("ffab-dr-review-note").value = "";
@@ -1631,7 +1835,7 @@
   }
 
   $("ffab-dr-clear").addEventListener("click", () => {
-    const empty = !annotations.length && !basket.length && !steps.length && !review.trim();
+    const empty = !annotations.length && !basket.length && !steps.length && !review.trim() && !shots.length;
     if (empty) return;
     askConfirm("ffab-dr-clear", clearEverything);
   });
@@ -1674,6 +1878,7 @@
       basket,
       steps,
       review,
+      shots,
     };
     const blob = new Blob([JSON.stringify(rec, null, 2)], { type: "application/json" });
     const a = document.createElement("a");
@@ -1689,7 +1894,7 @@
     if (!open) return closeLoadBox();
     closeAsk();
     box.classList.remove("ffab-hidden");
-    const empty = !annotations.length && !basket.length && !steps.length && !review.trim();
+    const empty = !annotations.length && !basket.length && !steps.length && !review.trim() && !shots.length;
     $("ffab-dr-loadnote").textContent = empty
       ? "Paste the feedback JSON below."
       : "Loading replaces the current feedback on this page.";
@@ -1721,6 +1926,7 @@
     annotations = rec.annotations;
     basket = Array.isArray(rec.basket) ? rec.basket : [];
     steps = Array.isArray(rec.steps) ? rec.steps : [];
+    shots = Array.isArray(rec.shots) ? rec.shots : [];
     review = typeof rec.review === "string" ? rec.review : "";
     seq =
       typeof rec.seq === "number"
@@ -1758,6 +1964,9 @@
     document.removeEventListener("mousemove", onPickHover, true);
     document.removeEventListener("mousedown", onPickMousedown, true);
     document.removeEventListener("click", onPickClick, true);
+    document.removeEventListener("mousedown", onRegionDown, true);
+    document.removeEventListener("mousemove", onRegionMove, true);
+    document.removeEventListener("mouseup", onRegionUp, true);
     document.removeEventListener("keydown", onKeydown);
     document.removeEventListener("scroll", queueMarkers, { capture: true });
     removeEventListener("resize", queueMarkers);

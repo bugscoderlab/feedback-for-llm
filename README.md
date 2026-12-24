@@ -37,6 +37,13 @@ unsigned zip — load it unpacked, or upload it to the Chrome Web Store.
   and each pick appends the next step, in order, the picker staying armed so the whole
   walkthrough is one motion. Esc ends it and opens the drawer to write your **Review**.
   Stop mid-run and resume whenever — steps and review persist per page.
+- **📷 Screenshot region** — drag a rectangle over any part of the page; the visible
+  tab is captured (by the background — content scripts cannot read pixels) and the
+  rectangle cropped out of it at devicePixelRatio sharpness. The shot lands in the
+  drawer as a thumbnail (click to enlarge) with its own note field, persists per
+  page, and travels with the record: the markdown brief embeds it as a
+  `![region n](data:…)` image, and **Load** (paste JSON) restores it. Pasting the
+  brief or the JSON into your LLM agent carries the picture with it.
 - **💾 Save remarks** — numbered markers pin to elements (click one to reopen
   and edit its comment), persist per page in `browser.storage.local` (survive
   reloads and restarts).
@@ -44,7 +51,7 @@ unsigned zip — load it unpacked, or upload it to the Chrome Web Store.
   locate or drop individual steps, and accept a raw CSS selector from Firefox Inspect.
 - **📋 Copy / ⬇ Save / 📂 Load** — Copy puts the markdown brief on the
   clipboard. **Save** swaps in place for a choice: **📝 md** (the brief) or
-  **🧾 json** (the full record — remarks, steps, review, basket). **Load**
+  **🧾 json** (the full record — remarks, steps, review, basket, screenshots). **Load**
   opens a paste box, so a review can travel through chat or email and be
   pasted straight back with no file picker; loading over existing content says
   so in the box before you confirm. Outcomes confirm on the button itself
@@ -174,6 +181,11 @@ build time — one version bump, both bundles.
 - **Pages** → Settings → Pages → Source: Deploy from a branch → `gh-pages` / root.
 
 ## Notes & gotchas
+
+- **Screenshots live in `browser.storage.local`** next to the record, inside the
+  browser's default few-megabyte quota. A handful of region shots fits
+  comfortably; for long visual reviews, **⬇ Save the JSON early** — it carries
+  everything, images included, and Load brings it all back.
 
 - **Signing is mandatory.** Unsigned `.xpi`s install only as temporary add-ons
   or in Developer Edition/Nightly; even self-distributed builds go through AMO's

@@ -13,6 +13,24 @@
 }
 #ffab-highlight.ffab-hidden { display: none; }
 
+/* ---------- region screenshot selection ---------- */
+
+/* The dragged rectangle. The huge box-shadow dims everything outside it, so
+   the reviewer reads the selection as "this exact area is what gets saved".
+   pointer-events: none — the drag handlers live on document. */
+#ffab-region {
+  position: fixed;
+  z-index: 2147483646;
+  pointer-events: none;
+  border: 2px dashed #4f46e5;
+  background: rgba(79, 70, 229, 0.1);
+  box-shadow: 0 0 0 9999px rgba(15, 18, 38, 0.35);
+  box-sizing: border-box;
+}
+#ffab-region.ffab-hidden { display: none; }
+/* Region mode rides on the ffab-annotating crosshair; the dashed overlay
+   carries the color. */
+
 body.ffab-annotating,
 body.ffab-annotating * {
   cursor: crosshair !important;
@@ -126,6 +144,8 @@ body.ffab-stepping #ffab-highlight {
 .ffab-btn.ffab-del.ffab-on { background: #c02b2b; color: #ffffff; }
 .ffab-btn.ffab-step { background: #e6f6f4; color: #0f766e; }
 .ffab-btn.ffab-step.ffab-on { background: #0f766e; color: #ffffff; }
+.ffab-btn.ffab-shot { background: #fdf3e3; color: #b45309; }
+.ffab-btn.ffab-shot.ffab-on { background: #b45309; color: #ffffff; }
 /* Stands in for a confirm() dialog on Clear all — see the handler. */
 .ffab-btn.ffab-arm { background: #c02b2b; border-color: #c02b2b; color: #ffffff; }
 /* An action's own report on the button that caused it — Copy says "✓ Copied"
@@ -430,15 +450,17 @@ body.ffab-stepping #ffab-highlight {
   flex: 1;
   white-space: nowrap;
 }
-/* The walkthrough and the shared-note picker get a row of their own: three
-   nowrap buttons on one 380px row would squeeze the two existing pickers into
-   unreadable stubs. */
+/* The walkthrough, the shared-note picker and the region picker get a row of
+   their own: three/four nowrap buttons on one 380px row would squeeze the two
+   existing pickers into unreadable stubs. */
 #ffab-drawer .ffab-dr-walk,
-#ffab-drawer .ffab-dr-multi {
+#ffab-drawer .ffab-dr-multi,
+#ffab-drawer .ffab-dr-shot {
   padding: 8px 16px 0;
 }
 #ffab-drawer .ffab-dr-walk .ffab-btn,
-#ffab-drawer .ffab-dr-multi .ffab-btn {
+#ffab-drawer .ffab-dr-multi .ffab-btn,
+#ffab-drawer .ffab-dr-shot .ffab-btn {
   width: 100%;
 }
 #ffab-drawer .ffab-dr-actions {
@@ -511,13 +533,15 @@ body.ffab-stepping #ffab-highlight {
 #ffab-drawer .ffab-dr-pickers,
 #ffab-drawer .ffab-dr-walk,
 #ffab-drawer .ffab-dr-multi,
+#ffab-drawer .ffab-dr-shot,
 #ffab-drawer .ffab-dr-actions,
 #ffab-drawer .ffab-dr-review,
 #ffab-drawer .ffab-dr-manual {
   flex: none;
 }
 #ffab-drawer .ffab-dr-steps,
-#ffab-drawer .ffab-dr-basket {
+#ffab-drawer .ffab-dr-basket,
+#ffab-drawer .ffab-dr-shots {
   flex: 0 1 auto;
   min-height: 58px;
 }
@@ -668,6 +692,89 @@ body.ffab-stepping #ffab-highlight {
   border-color: #cfe9e5;
 }
 #ffab-drawer .ffab-dr-steps .ffab-bk-x:hover { background: #e6f6f4; }
+
+/* ---------- region screenshots (drawer) ---------- */
+
+/* Amber like the picker button. Same list anatomy as the basket — head, rows,
+   ✕ — re-tinted. */
+#ffab-drawer .ffab-dr-shots {
+  border-bottom: 1px solid #e3e6ec;
+  background: #fdf9f0;
+  padding: 9px 16px 11px;
+  max-height: 220px;
+  overflow: auto;
+}
+#ffab-drawer .ffab-dr-shots.ffab-hidden { display: none; }
+#ffab-dr-shots.ffab-hidden { display: none; }
+#ffab-drawer .ffab-sh-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 7px;
+}
+#ffab-drawer .ffab-sh-title {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #b45309;
+  flex: 1;
+}
+#ffab-drawer .ffab-sh-clear {
+  font: inherit;
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 3px 8px;
+  background: transparent;
+  color: #b45309;
+  border: 1px solid #f0e0c0;
+  border-radius: 6px;
+  cursor: pointer;
+}
+#ffab-drawer .ffab-sh-clear:hover { background: #fdf3e3; }
+#ffab-drawer .ffab-shot-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 5px 0;
+}
+#ffab-drawer .ffab-shot-row + .ffab-shot-row { border-top: 1px solid #f3ead6; }
+#ffab-drawer .ffab-shot-img {
+  width: 96px;
+  flex: none;
+  border: 1px solid #e3e6ec;
+  border-radius: 6px;
+  cursor: zoom-in;
+}
+#ffab-drawer .ffab-shot-img.ffab-shot-big {
+  width: 100%;
+  cursor: zoom-out;
+}
+#ffab-drawer .ffab-shot-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+#ffab-drawer .ffab-shot-meta {
+  font-size: 10px;
+  color: #98a1b3;
+  font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+  word-break: break-all;
+}
+#ffab-drawer .ffab-shot-note {
+  width: 100%;
+  font: inherit;
+  font-size: 12px;
+  padding: 5px 7px;
+  border: 1px solid #e3e6ec;
+  border-radius: 6px;
+  box-sizing: border-box;
+  color: #1a2233;
+}
+#ffab-drawer .ffab-shot-note:focus {
+  outline: 2px solid #fdf3e3;
+  border-color: #b45309;
+}
 
 /* The words on the walkthrough, right under the steps they describe. */
 #ffab-drawer .ffab-dr-review {

@@ -26,6 +26,7 @@ import { mkdtemp, readFile, rm, writeFile, copyFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { deflateSync } from "node:zlib";
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -62,6 +63,55 @@ function findChrome() {
 
 /* ---------------- the harness ---------------- */
 
+/* Minimal PNG (solid color) for the captureVisibleTab stub — the crop runs
+ * against a real <img>, so the fake needs real dimensions. */
+const CRC_TABLE = (() => {
+  const t = new Int32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    t[n] = c;
+  }
+  return t;
+})();
+function crc32(buf) {
+  let c = -1;
+  for (const b of buf) c = CRC_TABLE[(c ^ b) & 0xff] ^ (c >>> 8);
+  return (c ^ -1) >>> 0;
+}
+function makePng(width, height) {
+  const raw = Buffer.alloc((width * 4 + 1) * height);
+  for (let y = 0; y < height; y++) {
+    raw[y * (width * 4 + 1)] = 0; // filter: none
+    for (let x = 0; x < width; x++) {
+      const o = y * (width * 4 + 1) + 1 + x * 4;
+      raw[o] = 200; raw[o + 1] = 60; raw[o + 2] = 60; raw[o + 3] = 255;
+    }
+  }
+  const chunk = (type, data) => {
+    const len = Buffer.alloc(4);
+    len.writeUInt32BE(data.length);
+    const body = Buffer.concat([Buffer.from(type), data]);
+    const crc = Buffer.alloc(4);
+    crc.writeUInt32BE(crc32(body));
+    return Buffer.concat([len, body, crc]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr[8] = 8; ihdr[9] = 6; // 8-bit RGBA
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk("IHDR", ihdr),
+    chunk("IDAT", deflateSync(raw)),
+    chunk("IEND", Buffer.alloc(0)),
+  ]);
+}
+
+// 1280×800 like a real laptop viewport: the crop divides by innerWidth, so
+// the fake capture must survive a 100×80 CSS-pixel rectangle.
+const FAKE_PNG = "data:image/png;base64," + makePng(1280, 800).toString("base64");
+
 // A stub for storage.local, a driver that plays the reviewer, and the
 // assertions. Plain string concatenation inside — this page is embedded in a
 // template literal below, so a nested `${` would be interpolated by Node.
@@ -79,6 +129,7 @@ const HARNESS_JS = `
       sendMessage: async (msg) => {
         window.__lastMsg = msg;
         if (msg && msg.type === "ffab:pick-state?") return window.__pickState ?? { active: false };
+        if (msg && msg.type === "ffab:capture") return { dataUrl: "${FAKE_PNG}" };
         return {};
       },
       onMessage: {
@@ -530,6 +581,63 @@ const HARNESS_JS = `
     check("the brief names the component and source file",
       md.indexOf("Component: \\\`PricingCard\\\`") !== -1 &&
         md.indexOf("src/components/PricingCard.tsx:42") !== -1);
+
+    // 8b. Region screenshots: arm the mode, drag a rectangle, and the stubbed
+    //     background capture is cropped into the record; the note, the brief,
+    //     and the paste-back Load flow all carry the image.
+    click($("ffab-dr-shot"));
+    check("region mode arms the shot button", $("ffab-dr-shot").classList.contains("ffab-on"));
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    check("Esc stands region mode down", !$("ffab-dr-shot").classList.contains("ffab-on"));
+
+    click($("ffab-dr-shot"));
+    const pt = (x, y) => ({ bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0 });
+    document.body.dispatchEvent(new MouseEvent("mousedown", pt(40, 300)));
+    document.dispatchEvent(new MouseEvent("mousemove", pt(140, 380)));
+    document.dispatchEvent(new MouseEvent("mouseup", pt(140, 380)));
+    await sleep(250);
+    check("the drag saved a region screenshot",
+      rec().shots.length === 1 && rec().shots[0].image.indexOf("data:image/png;base64,") === 0,
+      JSON.stringify(rec().shots.map((s) => s.rect)));
+    check("the shot keeps the dragged rect", rec().shots[0].rect.width === 100 && rec().shots[0].rect.height === 80);
+    check("the drawer lists the screenshot with a thumbnail",
+      !$("ffab-dr-shots").classList.contains("ffab-hidden") && !!document.querySelector(".ffab-shot-img"));
+    check("region mode ended after the capture", !$("ffab-dr-shot").classList.contains("ffab-on"));
+
+    const shotNote = document.querySelector(".ffab-shot-note");
+    shotNote.value = "check the overlap";
+    shotNote.dispatchEvent(new Event("input", { bubbles: true }));
+    await sleep(400); // debounced save
+    check("the shot note persists", rec().shots[0].note === "check the overlap");
+
+    const shotImg = document.querySelector(".ffab-shot-img");
+    shotImg.click();
+    check("clicking the thumbnail enlarges it", shotImg.classList.contains("ffab-shot-big"));
+    shotImg.click();
+
+    click($("ffab-dr-copy"));
+    await sleep(60);
+    check("the brief embeds the screenshot",
+      window.__export.indexOf("## Screenshots") !== -1 &&
+        window.__export.indexOf("![region 1](data:image/png;base64,") !== -1);
+    await sleep(1700);
+
+    // Paste-back: the JSON record carries the shot, and Load restores it —
+    // alongside everything else already in the record.
+    const carried = JSON.stringify({ ...rec(), shots: rec().shots });
+    document.querySelector('[data-act="shot-del"]').click();
+    await sleep(60);
+    check("deleting the shot empties the list",
+      rec().shots.length === 0 && $("ffab-dr-shots").classList.contains("ffab-hidden"));
+    click($("ffab-dr-load"));
+    $("ffab-dr-loadtext").value = carried;
+    click($("ffab-dr-load-go"));
+    await sleep(80);
+    check("pasting the JSON restores the screenshot",
+      rec().shots.length === 1 && rec().shots[0].note === "check the overlap" &&
+        !!document.querySelector(".ffab-shot-img"));
+    document.querySelector('[data-act="shot-del"]').click();
+    await sleep(60);
 
     // 9. re-injecting after an extension update: the old instance's listener is
     //    dead (it belonged to the previous version), and the script must retire

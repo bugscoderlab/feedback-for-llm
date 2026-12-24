@@ -42,8 +42,8 @@ const target = resolve(here, dirFlag !== -1 ? process.argv[dirFlag + 1] : "src")
 // Each flavor defines ONLY its own API names — background.js feature-detects
 // with `browser.action ?? browser.browserAction`, so a stray key on the wrong
 // stub would silently switch the branch being tested.
-function makeBrowser(flavor, { onSend, onInject }) {
-  const calls = { sendMessage: [], executeScript: [], badge: [], setPopup: [] };
+function makeBrowser(flavor, { onSend, onInject, onCapture } = {}) {
+  const calls = { sendMessage: [], executeScript: [], badge: [], setPopup: [], capture: [] };
   const listeners = { updated: [], activated: [] };
   const button =
     flavor === "chrome"
@@ -67,13 +67,17 @@ function makeBrowser(flavor, { onSend, onInject }) {
     ...button,
     runtime: {
       getManifest: () => ({ version: "0.0.0" }),
-      onMessage: { addListener: () => {} },
+      onMessage: { addListener: (fn) => (browser.__onMessage = fn) },
     },
     tabs: {
       onUpdated: { addListener: (fn) => listeners.updated.push(fn) },
       onActivated: { addListener: (fn) => listeners.activated.push(fn) },
       onRemoved: { addListener: () => {} },
       get: async (id) => ({ id, url: browser.__tabUrls?.[id] }),
+      captureVisibleTab: async (...args) => {
+        calls.capture.push(args);
+        return onCapture ? onCapture(args) : "data:image/png;base64,capture";
+      },
       sendMessage: async (...args) => {
         calls.sendMessage.push(args);
         return onSend(calls.sendMessage.length, args);
@@ -213,6 +217,41 @@ for (const flavor of FLAVORS) {
     if (ok) console.log(`  ok   ${tag}file:// tab        → popup swap; https tab → toggle click kept`);
     else fail(`${flavor} file:// popup swap`, `setPopup calls=${JSON.stringify(calls.setPopup)}`);
   }
+
+  // 6. Region screenshots: the content script asks the background for a
+  //    capture, which grabs the visible tab of the SENDER'S window and answers
+  //    asynchronously (return true); a failed capture answers {dataUrl: null}
+  //    instead of hanging the pick.
+  {
+    const { browser, calls } = makeBrowser(flavor, {});
+    const ctx = vm.createContext({ browser, console, setTimeout: () => 0 });
+    vm.runInContext(await readFile(join(target, "background.js"), "utf8"), ctx, {
+      filename: "background.js",
+    });
+    let answered = null;
+    const ret = browser.__onMessage({ type: "ffab:capture" }, { tab: { id: 7, windowId: 2 } }, (r) => (answered = r));
+    await new Promise((r) => setImmediate(r));
+    const ok =
+      ret === true &&
+      answered?.dataUrl === "data:image/png;base64,capture" &&
+      calls.capture.length === 1 &&
+      calls.capture[0][0] === 2; // the sender tab's window
+    if (ok) console.log(`  ok   ${tag}region capture   → captureVisibleTab(windowId), async dataUrl answer`);
+    else fail(`${flavor} region capture`, `ret=${ret}, answered=${JSON.stringify(answered)}, capture=${JSON.stringify(calls.capture)}`);
+  }
+  {
+    const { browser } = makeBrowser(flavor, { onCapture: async () => { throw new Error("denied"); } });
+    const ctx = vm.createContext({ browser, console, setTimeout: () => 0 });
+    vm.runInContext(await readFile(join(target, "background.js"), "utf8"), ctx, {
+      filename: "background.js",
+    });
+    let answered = "unset";
+    browser.__onMessage({ type: "ffab:capture" }, { tab: { id: 7, windowId: 2 } }, (r) => (answered = r));
+    await new Promise((r) => setImmediate(r));
+    const ok = answered && answered.dataUrl === null;
+    if (ok) console.log(`  ok   ${tag}capture denied   → answers dataUrl:null, never hangs`);
+    else fail(`${flavor} capture denied`, `answered=${JSON.stringify(answered)}`);
+  }
 }
 
 if (problems.length) {
@@ -220,4 +259,4 @@ if (problems.length) {
   for (const p of problems) console.error(`  FAIL ${p}`);
   process.exit(1);
 }
-console.log(`\ncheck-toggle: OK (${target}, 5 tab condition(s) × ${FLAVORS.length} API flavor(s) checked)`);
+console.log(`\ncheck-toggle: OK (${target}, 6 scenario(s) × ${FLAVORS.length} API flavor(s) checked)`);

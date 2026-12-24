@@ -42,6 +42,12 @@ comments in `background.js` and `content.js`.
   go. **Esc ends the run and opens the drawer to write your Review** — because the
   point of stopping is having something to write down. Steps and review are positional
   and persisted per page, so you can stop mid-run, reload, and pick it back up.
+- **📷 Screenshot region** — drag a rectangle; the background captures the visible
+  tab and the content script crops the rect out of it. Shots persist per page as
+  thumbnails with a note each, and travel with the record — embedded in the markdown
+  brief as data-URL images and restored by the JSON Load. Region drags cannot cross
+  into iframes (coordinates would have to be composed across origins); frames stand
+  down for that mode.
 - **💾 Save remark** — numbered markers pin to the elements; **clicking a
   marker reopens its popover with the note prefilled**, so the comment can be
   read and edited in place. Remarks persist per page in
@@ -144,8 +150,8 @@ npx web-ext run            # launches Firefox with the extension, auto-reloads o
 | File | Role |
 | --- | --- |
 | `manifest.json` | MV2 manifest: content script on all URLs, storage, background |
-| `background.js` | Toolbar click → toggle pill, injecting the content script on demand if the tab isn't ready; open-remark badge; per-tab pick state + pick relay for subframes (iframes) |
-| `content.js` | Picking (remark / remove / step), selectors, descriptions, popover, drawer, markers, export |
+| `background.js` | Toolbar click → toggle pill, injecting the content script on demand if the tab isn't ready; open-remark badge; per-tab pick state + pick relay for subframes (iframes); `tabs.captureVisibleTab` for region screenshots |
+| `content.js` | Picking (remark / remove / step / multi / region screenshot), selectors, descriptions, popover, drawer, markers, export |
 | `popup.html` / `popup.js` | What the toolbar button shows on `file://` tabs, where Firefox forbids extension content: the platform restriction plus the http-server workaround |
 | `feedback.css` | Prototype-styled UI, `ffab-`-prefixed |
 | `icons/` | Extension icons (generated, see `tools/gen-icons.js`) |

@@ -90,6 +90,17 @@ browser.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     browser.tabs.sendMessage(sender.tab.id, msg, { frameId: 0 }).catch(() => {});
     return;
   }
+  if (msg.type === "ffab:capture" && sender.tab) {
+    // Region screenshots: a content script cannot read page pixels (no
+    // drawWindow, and canvas is tainted by cross-origin content), so the
+    // background grabs the visible tab and the content script crops the
+    // dragged rectangle out of it.
+    browser.tabs
+      .captureVisibleTab(sender.tab.windowId, { format: "png" })
+      .then((dataUrl) => sendResponse({ dataUrl: dataUrl || null }))
+      .catch(() => sendResponse({ dataUrl: null }));
+    return true; // response is sent asynchronously
+  }
 });
 
 browser.tabs.onRemoved.addListener((tabId) => pickStates.delete(tabId));
