@@ -584,6 +584,98 @@ const HARNESS_JS = `
     click($("ffab-fab")); // put the drawer back as it was
     await sleep(30);
 
+    // 7i. element outlines + coordinate pinning: every picked element wears a
+    //     persistent outline at its recorded rect; fixed-position elements
+    //     (drawers/modals) pin to the VIEWPORT while flow elements pin to the
+    //     PAGE, so neither scrolling nor layout shifts strand the indicator.
+    check("every picked element gets an outline box",
+      document.querySelectorAll("#ffab-boxes .ffab-box").length === 4);
+
+    document.documentElement.style.height = "1600px"; // make the page scrollable
+    window.scrollTo(0, 300);
+    await sleep(30);
+    const fx = document.createElement("div");
+    fx.id = "fx-el";
+    fx.textContent = "fixed";
+    fx.style.cssText = "position:fixed;left:120px;top:90px;width:60px;height:40px;box-sizing:border-box;background:#ffe;border:1px solid #ccc";
+    document.body.appendChild(fx);
+    click($("ffab-dr-pick"));
+    click(fx);
+    await sleep(60);
+    $("ffab-ap-note").value = "fixed target";
+    click($("ffab-ap-save"));
+    await sleep(60);
+    const afx = rec().annotations[rec().annotations.length - 1];
+    check("fixed elements record viewport-pinned rects",
+      afx.pin === "fixed" && afx.rect.left === 120 && afx.rect.top === 90 && afx.rect.width === 60,
+      JSON.stringify(afx.rect));
+
+    click($("ffab-dr-pick"));
+    click($("email"));
+    await sleep(60);
+    $("ffab-ap-note").value = "flow target";
+    click($("ffab-ap-save"));
+    await sleep(60);
+    const af = rec().annotations[rec().annotations.length - 1];
+    window.scrollTo(0, 0);
+    await sleep(30);
+    check("flow elements record scroll-independent page rects",
+      !af.pin && Math.abs(af.rect.top - $("email").getBoundingClientRect().top) < 0.01 && af.rect.width > 0,
+      JSON.stringify(af.rect));
+
+    const findBadge = (num) => [...document.querySelectorAll("#ffab-markers .ffab-marker")].find((m) => m.textContent === String(num));
+    const badgeFx = findBadge(afx.num);
+    check("the fixed badge pins to the viewport spot",
+      !!badgeFx && Math.abs(parseFloat(badgeFx.style.left) - 180) < 0.01 && Math.abs(parseFloat(badgeFx.style.top) - 90) < 0.01,
+      badgeFx ? badgeFx.style.left + " / " + badgeFx.style.top : "no badge");
+    const fxBox = [...document.querySelectorAll("#ffab-boxes .ffab-box")].find((b) => b.style.left === "120px" && b.style.top === "90px");
+    check("the fixed element wears an outline at its viewport spot",
+      !!fxBox && fxBox.style.width === "60px" && fxBox.style.height === "40px");
+
+    window.scrollTo(0, 100);
+    document.dispatchEvent(new Event("scroll")); // headless starves real scroll events
+    await sleep(150);
+    const badgeFxScrolled = findBadge(afx.num);
+    const badgeFlowScrolled = findBadge(af.num);
+    check("scrolling leaves a fixed badge put",
+      !!badgeFxScrolled && Math.abs(parseFloat(badgeFxScrolled.style.top) - 90) < 0.01,
+      badgeFxScrolled ? badgeFxScrolled.style.top : "gone");
+    check("scrolling moves a flow badge with the page",
+      !!badgeFlowScrolled && Math.abs(parseFloat(badgeFlowScrolled.style.top) - (af.rect.top - 100)) < 0.5,
+      "want " + String(af.num) + " at " + (af.rect.top - 100) + "; have " +
+        JSON.stringify([...document.querySelectorAll("#ffab-markers .ffab-marker")].map((m) => m.textContent + "@" + m.style.top)) +
+        " scrollY=" + scrollY);
+
+    // drop the two probe remarks and put the page back as it was
+    const delLast = () => document.querySelector('.ffab-ann-tools [data-act="del"][data-i="' + (rec().annotations.length - 1) + '"]');
+    delLast().click();
+    await sleep(40);
+    delLast().click();
+    await sleep(40);
+    fx.remove();
+    document.documentElement.style.height = "";
+    window.scrollTo(0, 0);
+    await sleep(30);
+
+    // 7j. the on-page indicator switch: one checkbox hides/restores BOTH the
+    //     number badges and the outlines, and the choice persists in storage.
+    check("badges and outlines show by default",
+      document.querySelectorAll("#ffab-markers .ffab-marker").length === 4 &&
+      document.querySelectorAll("#ffab-boxes .ffab-box").length === 4);
+    $("ffab-dr-showhl").checked = false;
+    $("ffab-dr-showhl").dispatchEvent(new Event("change", { bubbles: true }));
+    await sleep(40);
+    check("disabling hides badges and outlines",
+      document.querySelectorAll("#ffab-markers .ffab-marker").length === 0 &&
+      document.querySelectorAll("#ffab-boxes .ffab-box").length === 0);
+    check("the choice persists", window.__store()["ffab:settings"]?.showHighlights === false);
+    $("ffab-dr-showhl").checked = true;
+    $("ffab-dr-showhl").dispatchEvent(new Event("change", { bubbles: true }));
+    await sleep(40);
+    check("re-enabling brings both back",
+      document.querySelectorAll("#ffab-markers .ffab-marker").length === 4 &&
+      document.querySelectorAll("#ffab-boxes .ffab-box").length === 4);
+
     // 8. the brief
     click($("ffab-dr-copy"));
     await sleep(60);

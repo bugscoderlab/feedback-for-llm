@@ -344,6 +344,10 @@
   // change the layout, and it keeps one UI review per screen)
   const pageKey = `${location.origin}${location.pathname.replace(/\/+$/, "")}`;
   const storageKey = `ffab:${pageKey}`;
+  // UI preference, shared across pages: whether picked elements wear their
+  // number badge + outline on the page at all.
+  const settingsKey = "ffab:settings";
+  let showHighlights = true;
 
   let annotations = [];
   let seq = 1;
@@ -374,6 +378,14 @@
     } catch {
       rec = null; // storage unavailable — nothing to restore
     }
+    try {
+      const s = await browser.storage.local.get(settingsKey);
+      if (s[settingsKey] && typeof s[settingsKey].showHighlights === "boolean") {
+        showHighlights = s[settingsKey].showHighlights;
+      }
+    } catch {
+      /* settings unavailable — keep the default */
+    }
     loaded = true;
     if (dirty) return; // the reviewer got there first — their state wins
     annotations = rec?.annotations ?? [];
@@ -382,6 +394,7 @@
     review = rec?.review ?? "";
     shots = Array.isArray(rec?.shots) ? rec.shots : [];
     seq = rec?.seq ?? annotations.reduce((m, a) => Math.max(m, a.num || 0), 0) + 1;
+    $("ffab-dr-showhl").checked = showHighlights;
     render();
   }
 
@@ -406,6 +419,7 @@
     "ffab-drawer",
     "ffab-fab",
     "ffab-markers",
+    "ffab-boxes",
     "ffab-run",
     "ffab-marker",
     "ffab-dr-steps",
@@ -478,6 +492,9 @@
           <button class="ffab-btn ffab-primary" id="ffab-dr-load-go">✓ Load</button>
         </div>
       </div>
+      <div class="ffab-dr-opts">
+        <label><input type="checkbox" id="ffab-dr-showhl" checked> Number &amp; outline on picked elements</label>
+      </div>
       <div class="ffab-dr-steps ffab-hidden" id="ffab-dr-steps"></div>
       <div class="ffab-dr-review ffab-hidden" id="ffab-dr-review">
         <div class="ffab-rv-head">Review</div>
@@ -493,6 +510,7 @@
     </div>
     <button id="ffab-fab" class="ffab-hidden" title="Feedback for LLM"><span id="ffab-fab-label">📝 Feedback</span> <span class="ffab-cnt" id="ffab-cnt">0</span></button>
     <div id="ffab-markers"></div>
+    <div id="ffab-boxes"></div>
     <div id="ffab-run" class="ffab-hidden"></div>`;
   // the page's own styles can be hostile — move UI to the top layer one node at a time
   while (root.firstElementChild) document.documentElement.appendChild(root.firstElementChild);
@@ -1096,11 +1114,17 @@
     // Pin the marker to where the element actually was when picked: layouts
     // shift (SPAs re-render, drawers animate, lazy content loads), and a live
     // re-query at paint time can land on a different box than the reviewer
-    // clicked. Recorded in page coordinates so scrolling and reloads keep the
-    // marker glued to the picked spot. Read synchronously — an await between
-    // pick and measure lets a re-render move the element in between.
+    // clicked. Read synchronously — an await between pick and measure lets a
+    // re-render move the element in between. Elements under a position:fixed
+    // ancestor (modals, drawers) are pinned in VIEWPORT coordinates — they
+    // don't scroll with the page, so page coordinates would drift on scroll;
+    // everything else is recorded in page coordinates, which keeps the box
+    // glued through scrolling and reloads.
     const r0 = el.getBoundingClientRect();
-    const rect = { left: r0.left + scrollX, top: r0.top + scrollY, width: r0.width, height: r0.height };
+    const fixed = isPinnedFixed(el);
+    const rect = fixed
+      ? { left: r0.left, top: r0.top, width: r0.width, height: r0.height }
+      : { left: r0.left + scrollX, top: r0.top + scrollY, width: r0.width, height: r0.height };
     const docCtx = `${document.title || "(untitled)"} · ${location.host}${location.pathname}`;
     let label = el.tagName.toLowerCase();
     let content = "";
@@ -1150,7 +1174,21 @@
         content = text.slice(0, 120);
       }
     }
-    return { docCtx, label, content: (content || "").slice(0, 140), rect, ...(await reactInfo(el)) };
+    return { docCtx, label, content: (content || "").slice(0, 140), rect, ...(fixed ? { pin: "fixed" } : {}), ...(await reactInfo(el)) };
+  }
+
+  /** True when the element or an ancestor is position:fixed — such elements
+   *  stay put in the viewport while the page scrolls, so their pin must be
+   *  viewport coordinates, not page coordinates. */
+  function isPinnedFixed(el) {
+    try {
+      for (let n = el; n && n.nodeType === 1; n = n.parentElement) {
+        if (getComputedStyle(n).position === "fixed") return true;
+      }
+    } catch {
+      /* detached or cross-boundary — treat as flow */
+    }
+    return false;
   }
 
   /* ---------------- popover ---------------- */
@@ -1249,37 +1287,70 @@
     render();
   });
 
-  /* ---------------- markers ---------------- */
+  /* ---------------- on-page indicators: outlines + number badges ---------------- */
 
-  /* Where a marker pins. Recorded pick-time rect (page coordinates) wins —
-     layouts shift, and a live re-query can land on a different box than the
-     reviewer saw; the live element is only the fallback for records saved
-     before the rect existed. Returns null when there is nowhere to pin. */
-  function markerPos(entry) {
+  /* The picked element's box in viewport coordinates. The recorded pick-time
+     rect wins — layouts shift, and a live re-query can land on a different
+     box than the reviewer saw. `pin: "fixed"` entries keep viewport
+     coordinates (they don't scroll); flow entries subtract the scroll offset
+     from their page coordinates. The live element is only the fallback for
+     records saved before the rect existed. Returns null when unplaceable. */
+  function entryBox(entry) {
     if (entry.rect && typeof entry.rect.left === "number" && entry.rect.width > 0) {
-      return {
-        left: entry.rect.left + entry.rect.width - scrollX,
-        top: entry.rect.top - scrollY,
-      };
+      return entry.pin === "fixed"
+        ? { left: entry.rect.left, top: entry.rect.top, width: entry.rect.width, height: entry.rect.height }
+        : {
+            left: entry.rect.left - scrollX,
+            top: entry.rect.top - scrollY,
+            width: entry.rect.width,
+            height: entry.rect.height,
+          };
     }
     let el = null;
     try {
       el = document.querySelector(entry.selector);
     } catch {
-      /* invalid selector — no marker */
+      /* invalid selector — unplaceable */
     }
     if (!el) return null;
     const r = el.getBoundingClientRect();
     if (r.width === 0 && r.height === 0) return null;
-    return { left: r.right, top: r.top };
+    return { left: r.left, top: r.top, width: r.width, height: r.height };
+  }
+
+  const offScreen = (b) =>
+    b.left + b.width < -30 || b.left > innerWidth + 30 || b.top + b.height < -30 || b.top > innerHeight + 30;
+
+  /* The persistent outline around each picked element — the "this one, right
+     here" the number badge alone can't always say. Painted under the badges;
+     never captures clicks. */
+  function renderOverlays() {
+    const box = $("ffab-boxes");
+    box.innerHTML = "";
+    if (!showHighlights) return;
+    const paint = (entry, cls) => {
+      const b = entryBox(entry);
+      if (!b || offScreen(b)) return;
+      const d = document.createElement("div");
+      d.className = "ffab-box" + (cls ? " " + cls : "");
+      d.style.left = `${b.left}px`;
+      d.style.top = `${b.top}px`;
+      d.style.width = `${b.width}px`;
+      d.style.height = `${b.height}px`;
+      box.appendChild(d);
+    };
+    annotations.forEach((a) => paint(a, a.status === "resolved" ? "ffab-box-resolved" : ""));
+    basket.forEach((b) => paint(b, "ffab-box-del"));
   }
 
   function renderMarkers() {
     const box = $("ffab-markers");
     box.innerHTML = "";
+    if (!showHighlights) return;
     const paint = (entry, cls, text, title, onClick, sel) => {
-      const pos = markerPos(entry);
-      if (!pos) return;
+      const b = entryBox(entry);
+      if (!b) return;
+      const pos = { left: b.left + b.width, top: b.top };
       // Far off-screen (scrolled away or the recorded spot left the viewport):
       // nothing to point at — hiding beats a badge stranded at the edge.
       if (pos.left < -30 || pos.top < -30 || pos.left > innerWidth + 30 || pos.top > innerHeight + 30) return;
@@ -1316,10 +1387,15 @@
   function queueMarkers() {
     if (markersQueued) return;
     markersQueued = true;
-    requestAnimationFrame(() => {
+    const flush = () => {
       markersQueued = false;
       renderMarkers();
-    });
+    };
+    requestAnimationFrame(flush);
+    // rAF is starved in headless runs and throttled to zero in background
+    // tabs — the timeout keeps markers correct there; the double render is
+    // idempotent and cheap.
+    setTimeout(flush, 60);
   }
   document.addEventListener("scroll", queueMarkers, { capture: true, passive: true });
   addEventListener("resize", queueMarkers);
@@ -1440,6 +1516,7 @@
     renderBasket();
     renderShots();
     renderRun();
+    renderOverlays();
 
     renderMarkers();
   }
@@ -1629,6 +1706,17 @@
   $("ffab-dr-shot").addEventListener("click", () =>
     pickMode === "region" ? stopPicking() : startPicking("region")
   );
+  // On-page indicators: number badges + outlines. Off hides both layers but
+  // leaves the drawer untouched — the choice persists across pages and restarts.
+  $("ffab-dr-showhl").addEventListener("change", async () => {
+    showHighlights = $("ffab-dr-showhl").checked;
+    try {
+      await browser.storage.local.set({ [settingsKey]: { showHighlights } });
+    } catch {
+      /* preference lost for the session — the toggle still works */
+    }
+    render();
+  });
   // The review is typed straight into the static box: the words live in `review`
   // as they are typed (so Copy/export is never stale), and persistence is
   // debounced so a sentence is not one storage write per keystroke.

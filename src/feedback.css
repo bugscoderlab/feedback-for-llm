@@ -31,6 +31,34 @@
 /* Region mode rides on the ffab-annotating crosshair; the dashed overlay
    carries the color. */
 
+/* ---------- picked-element outlines ---------- */
+
+/* One persistent outline per picked element, under the number badges. The
+   box says "this one, right here" — the badge alone can sit ambiguously near
+   crowded layouts. Never captures clicks. */
+#ffab-boxes {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 2147483644;
+}
+.ffab-box {
+  position: fixed;
+  border: 2px solid rgba(79, 70, 229, 0.85);
+  border-radius: 4px;
+  background: rgba(79, 70, 229, 0.05);
+  box-sizing: border-box;
+}
+.ffab-box.ffab-box-resolved {
+  border-color: rgba(154, 163, 181, 0.85);
+  border-style: dashed;
+  background: transparent;
+}
+.ffab-box.ffab-box-del {
+  border-color: rgba(192, 43, 43, 0.85);
+  border-style: dashed;
+  background: rgba(192, 43, 43, 0.05);
+}
 body.ffab-annotating,
 body.ffab-annotating * {
   cursor: crosshair !important;
@@ -470,6 +498,20 @@ body.ffab-stepping #ffab-highlight {
   gap: 8px;
   flex-wrap: wrap;
 }
+/* The on-page indicator switch: number badges + outlines on picked elements. */
+#ffab-drawer .ffab-dr-opts {
+  padding: 8px 16px 10px;
+  border-bottom: 1px solid #e3e6ec;
+  font-size: 12px;
+  color: #5a6478;
+}
+#ffab-drawer .ffab-dr-opts label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  cursor: pointer;
+}
+#ffab-drawer .ffab-dr-opts input { accent-color: #4f46e5; margin: 0; }
 #ffab-dr-clear.ffab-hidden { display: none; }
 /* The format chooser Save swaps in for: markdown brief or the loadable JSON
    record. Two mini buttons, the same slot as Save, so the row never moves. */
@@ -535,6 +577,7 @@ body.ffab-stepping #ffab-highlight {
 #ffab-drawer .ffab-dr-multi,
 #ffab-drawer .ffab-dr-shot,
 #ffab-drawer .ffab-dr-actions,
+#ffab-drawer .ffab-dr-opts,
 #ffab-drawer .ffab-dr-review,
 #ffab-drawer .ffab-dr-manual {
   flex: none;
