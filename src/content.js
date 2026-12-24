@@ -431,6 +431,7 @@
     "ffab-dr-steps",
     "ffab-dr-review",
     "ffab-dr-shots",
+    "ffab-editor",
   ];
 
   // Adopt a clean slate before injecting, covering whatever the teardown above
@@ -518,7 +519,35 @@
     <button id="ffab-fab" class="ffab-hidden" title="Feedback for LLM"><span id="ffab-fab-label">📝 Feedback</span> <span class="ffab-cnt" id="ffab-cnt">0</span></button>
     <div id="ffab-markers"></div>
     <div id="ffab-boxes"></div>
-    <div id="ffab-run" class="ffab-hidden"></div>`;
+    <div id="ffab-run" class="ffab-hidden"></div>
+    <div id="ffab-editor" class="ffab-hidden">
+      <div class="ffab-ed-bar">
+        <button class="ffab-ed-tool ffab-on" data-ed="pen" title="Draw freehand">✏️ Pen</button>
+        <button class="ffab-ed-tool" data-ed="arrow" title="Point at something">➡️ Arrow</button>
+        <button class="ffab-ed-tool" data-ed="text" title="Add a label">🅣 Text</button>
+        <span class="ffab-ed-sep"></span>
+        <button class="ffab-ed-color ffab-on" data-color="#e5484d" style="background:#e5484d" title="Red"></button>
+        <button class="ffab-ed-color" data-color="#f59e0b" style="background:#f59e0b" title="Amber"></button>
+        <button class="ffab-ed-color" data-color="#4f46e5" style="background:#4f46e5" title="Indigo"></button>
+        <span class="ffab-ed-sep"></span>
+        <button class="ffab-ed-w" data-w="2" title="Thin">S</button>
+        <button class="ffab-ed-w ffab-on" data-w="3" title="Medium">M</button>
+        <button class="ffab-ed-w" data-w="6" title="Thick">L</button>
+        <span class="ffab-ed-sep"></span>
+        <button class="ffab-ed-tool" data-ed="undo" title="Undo the last stroke">↩ Undo</button>
+        <button class="ffab-ed-tool" data-ed="clear" title="Remove all strokes">🗑 Clear</button>
+        <span class="ffab-ed-gap"></span>
+        <button class="ffab-btn ffab-ghost" data-ed="cancel">Cancel</button>
+        <button class="ffab-btn ffab-primary" data-ed="save">💾 Save</button>
+      </div>
+      <div class="ffab-ed-stage">
+        <div class="ffab-ed-frame">
+          <img id="ffab-ed-img" alt="" draggable="false">
+          <canvas id="ffab-ed-canvas"></canvas>
+          <input id="ffab-ed-text" class="ffab-hidden" placeholder="label…">
+        </div>
+      </div>
+    </div>`;
   // the page's own styles can be hostile — move UI to the top layer one node at a time
   while (root.firstElementChild) document.documentElement.appendChild(root.firstElementChild);
 
@@ -840,6 +869,10 @@
       return;
     }
     if (e.key === "Escape") {
+      if (!$("ffab-editor").classList.contains("ffab-hidden")) {
+        closeEditor(); // a stray Escape must not also stand the picker down
+        return;
+      }
       if (!$("ffab-dr-fmt").classList.contains("ffab-hidden")) {
         closeFmt();
         return;
@@ -1643,7 +1676,7 @@
         .map(
           (s, i) => `
       <div class="ffab-shot-row">
-        <img class="ffab-shot-img" data-act="shot-zoom" data-i="${i}" src="${s.image}" alt="region ${i + 1}" title="Click to enlarge">
+        <img class="ffab-shot-img" data-act="shot-zoom" data-i="${i}" src="${s.image}" alt="region ${i + 1}" title="Click to draw on this screenshot">
         <div class="ffab-shot-main">
           <span class="ffab-shot-meta">${Math.round(s.rect.width)}×${Math.round(s.rect.height)} · ${escapeHtml(s.url)}</span>
           <input class="ffab-shot-note" data-i="${i}" placeholder="What should the agent notice here?" value="${escapeHtml(s.note)}">
@@ -1662,7 +1695,7 @@
       })
     );
     box.querySelectorAll(".ffab-shot-img").forEach((img) =>
-      img.addEventListener("click", () => img.classList.toggle("ffab-shot-big"))
+      img.addEventListener("click", () => openEditor(+img.dataset.i))
     );
     box.querySelectorAll(".ffab-shot-note").forEach((inp) =>
       inp.addEventListener("input", () => {
@@ -1673,6 +1706,240 @@
       })
     );
   }
+
+  /* ---------------- screenshot annotator ---------------- */
+
+  // Click a screenshot thumbnail to draw on it: pen, arrow, or a text label,
+  // in a few colors and widths. Strokes live only inside the editor session
+  // (undo/clear) and are BAKED into the PNG on Save — the record, the brief,
+  // and the JSON export all carry the annotated image with no extra plumbing.
+  // Like a marker on a printed photo: you can draw more on top later, not move
+  // old strokes.
+  let editing = null; // shots index while the editor is open
+  let edState = null; // { natW, natH, marks, tool, color, width }
+  let edDrawing = null; // the mark being drawn right now
+
+  function openEditor(i) {
+    const s = shots[i];
+    if (!s) return;
+    const probe = new Image();
+    probe.onload = () => {
+      const maxW = innerWidth - 60;
+      const maxH = innerHeight - 120; // leave room for the toolbar
+      const k = Math.min(maxW / probe.naturalWidth, maxH / probe.naturalHeight, 1);
+      const w = Math.max(1, Math.round(probe.naturalWidth * k));
+      const h = Math.max(1, Math.round(probe.naturalHeight * k));
+      const img = $("ffab-ed-img");
+      img.src = s.image;
+      img.style.width = `${w}px`;
+      img.style.height = `${h}px`;
+      const c = $("ffab-ed-canvas");
+      c.width = w;
+      c.height = h;
+      c.style.cursor = "crosshair";
+      edState = { natW: probe.naturalWidth, natH: probe.naturalHeight, marks: [], tool: "pen", color: "#e5484d", width: 3 };
+      edDrawing = null;
+      edRedraw();
+      show($("ffab-editor"));
+      editing = i;
+    };
+    probe.onerror = () => {};
+    probe.src = s.image;
+  }
+
+  function closeEditor() {
+    hide($("ffab-editor"));
+    hide($("ffab-ed-text"));
+    editing = null;
+    edState = null;
+    edDrawing = null;
+  }
+
+  function edPos(e) {
+    const r = $("ffab-ed-canvas").getBoundingClientRect();
+    return [e.clientX - r.left, e.clientY - r.top];
+  }
+
+  /* One mark, drawn at any scale: kx/ky map editor (display) coordinates to
+     the image's natural size for the Save-time composite; 1/1 while editing. */
+  function edDrawMark(ctx, m, kx, ky) {
+    const k = (kx + ky) / 2;
+    ctx.strokeStyle = m.color;
+    ctx.fillStyle = m.color;
+    ctx.lineWidth = m.width * k;
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    if (m.tool === "pen") {
+      ctx.beginPath();
+      m.points.forEach(([x, y], i) => (i ? ctx.lineTo(x * kx, y * ky) : ctx.moveTo(x * kx, y * ky)));
+      ctx.stroke();
+    } else if (m.tool === "arrow") {
+      const [x1, y1] = [m.from[0] * kx, m.from[1] * ky];
+      const [x2, y2] = [m.to[0] * kx, m.to[1] * ky];
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(x2, y2);
+      ctx.stroke();
+      const ang = Math.atan2(y2 - y1, x2 - x1);
+      const head = (10 + m.width * 2) * k;
+      ctx.beginPath();
+      ctx.moveTo(x2, y2);
+      ctx.lineTo(x2 - head * Math.cos(ang - 0.45), y2 - head * Math.sin(ang - 0.45));
+      ctx.moveTo(x2, y2);
+      ctx.lineTo(x2 - head * Math.cos(ang + 0.45), y2 - head * Math.sin(ang + 0.45));
+      ctx.stroke();
+    } else if (m.tool === "text") {
+      const size = 14 * k;
+      ctx.font = `600 ${size}px -apple-system, "Segoe UI", Roboto, sans-serif`;
+      const tw = ctx.measureText(m.text).width;
+      const pad = 4 * k;
+      ctx.save();
+      ctx.fillStyle = "rgba(255,255,255,0.92)";
+      ctx.fillRect(m.at[0] * kx - pad, m.at[1] * ky - size, tw + pad * 2, size + 8 * k);
+      ctx.restore();
+      ctx.fillStyle = m.color;
+      ctx.fillText(m.text, m.at[0] * kx, m.at[1] * ky);
+    }
+  }
+
+  function edRedraw() {
+    const c = $("ffab-ed-canvas");
+    const ctx = c.getContext("2d");
+    ctx.clearRect(0, 0, c.width, c.height);
+    for (const m of edState.marks) edDrawMark(ctx, m, 1, 1);
+  }
+
+  function onEdDown(e) {
+    if (editing == null || !edState) return;
+    if (e.target !== $("ffab-ed-canvas")) return;
+    if (edState.tool === "text") {
+      const p = edPos(e);
+      const inp = $("ffab-ed-text");
+      inp.dataset.x = p[0];
+      inp.dataset.y = p[1];
+      inp.style.left = `${p[0]}px`;
+      inp.style.top = `${Math.max(0, p[1] - 16)}px`;
+      inp.value = "";
+      show(inp);
+      inp.focus();
+      return;
+    }
+    e.preventDefault();
+    try {
+      e.target.setPointerCapture(e.pointerId);
+    } catch {
+      /* synthetic events carry no active pointer — mouse still works */
+    }
+    const p = edPos(e);
+    edDrawing =
+      edState.tool === "pen"
+        ? { tool: "pen", color: edState.color, width: edState.width, points: [p] }
+        : { tool: "arrow", color: edState.color, width: edState.width, from: p, to: p };
+    edState.marks.push(edDrawing);
+    edRedraw();
+  }
+
+  function onEdMove(e) {
+    if (!edDrawing) return;
+    e.preventDefault();
+    const p = edPos(e);
+    if (edDrawing.tool === "pen") edDrawing.points.push(p);
+    else edDrawing.to = p;
+    edRedraw();
+  }
+
+  function onEdUp() {
+    edDrawing = null;
+  }
+
+  function commitEdText() {
+    const inp = $("ffab-ed-text");
+    if (inp.classList.contains("ffab-hidden") || !edState) return;
+    const t = inp.value.trim();
+    hide(inp);
+    if (t) {
+      edState.marks.push({ tool: "text", color: edState.color, at: [+inp.dataset.x, +inp.dataset.y], text: t });
+      edRedraw();
+    }
+  }
+
+  async function saveEditor() {
+    const i = editing;
+    if (i == null || !edState) return;
+    const s = shots[i];
+    const state = edState; // closeEditor nulls it — capture first
+    const src = $("ffab-ed-canvas");
+    closeEditor();
+    if (!s) return;
+    const img = new Image();
+    await new Promise((res, rej) => {
+      img.onload = res;
+      img.onerror = rej;
+      img.src = s.image;
+    }).catch(() => null);
+    if (img.naturalWidth) {
+      const out = document.createElement("canvas");
+      out.width = state.natW;
+      out.height = state.natH;
+      const ctx = out.getContext("2d");
+      ctx.drawImage(img, 0, 0);
+      const kx = out.width / src.width;
+      const ky = out.height / src.height;
+      for (const m of state.marks) edDrawMark(ctx, m, kx, ky);
+      s.image = out.toDataURL("image/png");
+    }
+    await save();
+    render();
+  }
+
+  const edCanvas = $("ffab-ed-canvas");
+  edCanvas.addEventListener("pointerdown", onEdDown, true);
+  edCanvas.addEventListener("pointermove", onEdMove, true);
+  edCanvas.addEventListener("pointerup", onEdUp, true);
+  $("ffab-ed-text").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") commitEdText();
+    else if (e.key === "Escape") hide($("ffab-ed-text"));
+  });
+
+  document.querySelectorAll("#ffab-editor [data-ed]").forEach((b) =>
+    b.addEventListener("click", () => {
+      if (!edState) return;
+      const act = b.dataset.ed;
+      if (act === "pen" || act === "arrow" || act === "text") {
+        edState.tool = act;
+        document
+          .querySelectorAll("#ffab-editor [data-ed].ffab-ed-tool")
+          .forEach((x) => x.classList.toggle("ffab-on", x === b));
+        edCanvas.style.cursor = act === "text" ? "text" : "crosshair";
+      } else if (act === "undo") {
+        edState.marks.pop();
+        edRedraw();
+      } else if (act === "clear") {
+        edState.marks = [];
+        edRedraw();
+      } else if (act === "cancel") {
+        closeEditor();
+      } else if (act === "save") {
+        saveEditor();
+      }
+    })
+  );
+  document.querySelectorAll("#ffab-editor [data-color]").forEach((b) =>
+    b.addEventListener("click", () => {
+      if (!edState) return;
+      edState.color = b.dataset.color;
+      document
+        .querySelectorAll("#ffab-editor [data-color]")
+        .forEach((x) => x.classList.toggle("ffab-on", x === b));
+    })
+  );
+  document.querySelectorAll("#ffab-editor [data-w]").forEach((b) =>
+    b.addEventListener("click", () => {
+      if (!edState) return;
+      edState.width = +b.dataset.w;
+      document.querySelectorAll("#ffab-editor [data-w]").forEach((x) => x.classList.toggle("ffab-on", x === b));
+    })
+  );
 
   /* ---------------- pill / drawer wiring ---------------- */
 

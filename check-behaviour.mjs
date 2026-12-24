@@ -769,9 +769,45 @@ const HARNESS_JS = `
     check("the shot note persists", rec().shots[0].note === "check the overlap");
 
     const shotImg = document.querySelector(".ffab-shot-img");
+    const imgBefore = rec().shots[0].image;
     shotImg.click();
-    check("clicking the thumbnail enlarges it", shotImg.classList.contains("ffab-shot-big"));
-    shotImg.click();
+    await sleep(100); // the editor sizes itself once the image loads
+    check("clicking the thumbnail opens the annotator",
+      !$("ffab-editor").classList.contains("ffab-hidden") && $("ffab-ed-canvas").width > 0);
+    const cv = $("ffab-ed-canvas");
+    const cvr = cv.getBoundingClientRect();
+    const pe = (type, x, y) =>
+      cv.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, clientX: cvr.left + x, clientY: cvr.top + y, pointerId: 1, button: 0 }));
+    pe("pointerdown", 10, 10);
+    pe("pointermove", 25, 25);
+    pe("pointermove", 40, 18);
+    pe("pointerup", 40, 18);
+    document.querySelector('#ffab-editor [data-ed="arrow"]').click();
+    pe("pointerdown", 8, 60);
+    pe("pointermove", 70, 80);
+    pe("pointerup", 70, 80);
+    document.querySelector('#ffab-editor [data-ed="text"]').click();
+    pe("pointerdown", 15, 95);
+    $("ffab-ed-text").value = "look here";
+    $("ffab-ed-text").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await sleep(30);
+    document.querySelector('#ffab-editor [data-ed="undo"]').click(); // drop the text mark
+    document.querySelector('#ffab-editor [data-ed="save"]').click();
+    await sleep(200);
+    check("drawing bakes into the saved screenshot",
+      rec().shots[0].image !== imgBefore && rec().shots[0].image.indexOf("data:image/png") === 0);
+    check("the annotator closed after saving", $("ffab-editor").classList.contains("ffab-hidden"));
+
+    // cancel discards the drawing
+    const imgKept = rec().shots[0].image;
+    document.querySelector(".ffab-shot-img").click();
+    await sleep(100);
+    pe("pointerdown", 10, 10);
+    pe("pointerup", 12, 12);
+    document.querySelector('#ffab-editor [data-ed="cancel"]').click();
+    await sleep(30);
+    check("cancel discards the drawing",
+      rec().shots[0].image === imgKept && $("ffab-editor").classList.contains("ffab-hidden"));
 
     click($("ffab-dr-copy"));
     await sleep(60);

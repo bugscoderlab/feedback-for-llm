@@ -45,9 +45,11 @@ comments in `background.js` and `content.js`.
 - **📷 Screenshot region** — drag a rectangle; the background captures the visible
   tab and the content script crops the rect out of it. Shots persist per page as
   thumbnails with a note each, and travel with the record — embedded in the markdown
-  brief as data-URL images and restored by the JSON Load. Region drags cannot cross
-  into iframes (coordinates would have to be composed across origins); frames stand
-  down for that mode.
+  brief as data-URL images and restored by the JSON Load. **Click a thumbnail to
+  annotate it**: pen, arrow, and text labels (3 colors × 3 widths, undo), baked
+  into the PNG on Save — the annotated image is what export and Load carry.
+  Region drags cannot cross into iframes (coordinates would have to be composed
+  across origins); frames stand down for that mode.
 - **💾 Save remark** — numbered markers pin to the elements; **clicking a
   marker reopens its popover with the note prefilled**, so the comment can be
   read and edited in place. Each picked element also gets a **persistent
