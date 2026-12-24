@@ -399,6 +399,7 @@
     review = rec?.review ?? "";
     shots = Array.isArray(rec?.shots) ? rec.shots : [];
     seq = rec?.seq ?? annotations.reduce((m, a) => Math.max(m, a.num || 0), 0) + 1;
+    shots.forEach(primeShot);
     $("ffab-dr-showbadge").checked = showBadges;
     $("ffab-dr-showbox").checked = showOutlays;
     render();
@@ -546,7 +547,7 @@
         <div class="ffab-ed-frame">
           <img id="ffab-ed-img" alt="" draggable="false">
           <canvas id="ffab-ed-canvas"></canvas>
-          <input id="ffab-ed-text" class="ffab-hidden" placeholder="label…">
+          <input id="ffab-ed-text" class="ffab-hidden" placeholder="Type, then Enter · Esc cancels">
         </div>
       </div>
     </div>`;
@@ -872,7 +873,9 @@
     }
     if (e.key === "Escape") {
       if (!$("ffab-editor").classList.contains("ffab-hidden")) {
-        closeEditor(); // a stray Escape must not also stand the picker down
+        // inside the label input, Esc cancels the label (the input's own
+        // handler already ran at the target) — it must not close the editor
+        if (e.target !== $("ffab-ed-text")) closeEditor();
         return;
       }
       if (!$("ffab-dr-fmt").classList.contains("ffab-hidden")) {
@@ -1678,7 +1681,7 @@
         .map(
           (s, i) => `
       <div class="ffab-shot-row">
-        <img class="ffab-shot-img" data-act="shot-zoom" data-i="${i}" src="${s.image}" alt="region ${i + 1}" title="Click to draw on this screenshot">
+        <img class="ffab-shot-img" data-act="shot-zoom" data-i="${i}" src="${shotUrl(s)}" alt="region ${i + 1}" title="Click to draw on this screenshot">
         <div class="ffab-shot-main">
           <span class="ffab-shot-meta">${Math.round(s.rect.width)}×${Math.round(s.rect.height)} · ${escapeHtml(s.url)}</span>
           <input class="ffab-shot-note" data-i="${i}" placeholder="What should the agent notice here?" value="${escapeHtml(s.note)}">
@@ -1711,15 +1714,70 @@
 
   /* ---------------- screenshot annotator ---------------- */
 
-  // Click a screenshot thumbnail to draw on it: pen, arrow, or a text label,
-  // in a few colors and widths. Strokes live only inside the editor session
-  // (undo/clear) and are BAKED into the PNG on Save — the record, the brief,
-  // and the JSON export all carry the annotated image with no extra plumbing.
-  // Like a marker on a printed photo: you can draw more on top later, not move
-  // old strokes.
+  // Click a screenshot thumbnail to draw on it: pen, arrow, rectangle, or a
+  // text label, in a few colors and widths. Marks persist in the record as
+  // vectors (the capture stays pristine) and composite over it for display
+  // and export — so a label stays editable: click it to change the words,
+  // even in a later session, and undo reaches back across sessions.
   let editing = null; // shots index while the editor is open
-  let edState = null; // { natW, natH, marks, tool, color, width }
+  let edState = null; // { natW, natH, srcDisp, marks, tool, color, width }
   let edDrawing = null; // the mark being drawn right now
+  let edTextRestore = null; // the label being edited, to put back on Escape
+
+  /* The composite (image + marks) rendered for thumbnails and export. Cached
+     per session: marks live in the record alongside the PRISTINE capture, so
+     they can be edited (text especially) and re-exported without drift. */
+  const shotCache = new Map();
+
+  function primeShot(s) {
+    if (!s || !Array.isArray(s.marks) || !s.marks.length) return;
+    if (shotCache.has(s)) return;
+    const img = new Image();
+    img.onload = () => {
+      if (shotCache.has(s)) return;
+      const c = document.createElement("canvas");
+      c.width = img.naturalWidth;
+      c.height = img.naturalHeight;
+      const ctx = c.getContext("2d");
+      ctx.drawImage(img, 0, 0);
+      for (const m of s.marks) edDrawMark(ctx, m, 1, 1, img);
+      shotCache.set(s, c.toDataURL("image/png"));
+      render();
+    };
+    img.src = s.image;
+  }
+
+  function shotUrl(s) {
+    return shotCache.get(s) || s.image;
+  }
+
+  /* Marks are stored in the image's NATURAL coordinates (they must survive
+     display scaling); the editor works in display coordinates. */
+  function edToNatural(m, sx, sy) {
+    const c = (p) => [p[0] * sx, p[1] * sy];
+    const out = { tool: m.tool, color: m.color, width: m.width * sx };
+    if (m.points) out.points = m.points.map(c);
+    if (m.from) {
+      out.from = c(m.from);
+      out.to = c(m.to);
+    }
+    if (m.at) out.at = c(m.at);
+    if (m.text != null) out.text = m.text;
+    return out;
+  }
+
+  function edToDisplay(m, kx, ky) {
+    const c = (p) => [p[0] * kx, p[1] * ky];
+    const out = { tool: m.tool, color: m.color, width: m.width * kx };
+    if (m.points) out.points = m.points.map(c);
+    if (m.from) {
+      out.from = c(m.from);
+      out.to = c(m.to);
+    }
+    if (m.at) out.at = c(m.at);
+    if (m.text != null) out.text = m.text;
+    return out;
+  }
 
   function openEditor(i) {
     const s = shots[i];
@@ -1731,8 +1789,10 @@
       const k = Math.min(maxW / probe.naturalWidth, maxH / probe.naturalHeight, 1);
       const w = Math.max(1, Math.round(probe.naturalWidth * k));
       const h = Math.max(1, Math.round(probe.naturalHeight * k));
+      const kx = w / probe.naturalWidth;
+      const ky = h / probe.naturalHeight;
       const img = $("ffab-ed-img");
-      img.src = s.image;
+      img.src = shotUrl(s);
       img.style.width = `${w}px`;
       img.style.height = `${h}px`;
       const c = $("ffab-ed-canvas");
@@ -1746,19 +1806,22 @@
       edState = {
         natW: probe.naturalWidth,
         natH: probe.naturalHeight,
+        kx,
+        ky,
         srcDisp: disp,
-        marks: [],
+        marks: Array.isArray(s.marks) ? s.marks.map((m) => edToDisplay(m, kx, ky)) : [],
         tool: "pen",
         color: "#e5484d",
         width: 3,
       };
       edDrawing = null;
+      edTextRestore = null;
       edRedraw();
       show($("ffab-editor"));
       editing = i;
     };
     probe.onerror = () => {};
-    probe.src = s.image;
+    probe.src = s.image; // the pristine capture — marks overlay it in the editor
   }
 
   function closeEditor() {
@@ -1767,6 +1830,7 @@
     editing = null;
     edState = null;
     edDrawing = null;
+    edTextRestore = null;
   }
 
   function edPos(e) {
@@ -1859,15 +1923,41 @@
     if (editing == null || !edState) return;
     if (e.target !== $("ffab-ed-canvas")) return;
     if (edState.tool === "text") {
+      commitEdText(); // settle any open input first — blur ordering is unreliable
       const p = edPos(e);
       const inp = $("ffab-ed-text");
-      inp.dataset.x = p[0];
-      inp.dataset.y = p[1];
-      inp.style.left = `${p[0]}px`;
-      inp.style.top = `${Math.max(0, p[1] - 16)}px`;
-      inp.value = "";
+      // clicking an existing label reopens it for editing (Esc restores it)
+      const c = $("ffab-ed-canvas");
+      const ctx = c.getContext("2d");
+      ctx.font = '600 14px -apple-system, "Segoe UI", Roboto, sans-serif';
+      const hit = edState.marks.findIndex(
+        (m) =>
+          m.tool === "text" &&
+          p[0] >= m.at[0] - 6 &&
+          p[0] <= m.at[0] + ctx.measureText(m.text).width + 8 &&
+          p[1] >= m.at[1] - 18 &&
+          p[1] <= m.at[1] + 10
+      );
+      if (hit !== -1) {
+        const mark = edState.marks.splice(hit, 1)[0]; // lifted out: commit re-inserts, Escape puts it back
+        edTextRestore = mark;
+        inp.dataset.x = mark.at[0];
+        inp.dataset.y = mark.at[1];
+        inp.style.left = `${mark.at[0]}px`;
+        inp.style.top = `${Math.max(0, mark.at[1] - 16)}px`;
+        inp.value = mark.text;
+      } else {
+        edTextRestore = null;
+        inp.dataset.x = p[0];
+        inp.dataset.y = p[1];
+        inp.style.left = `${p[0]}px`;
+        inp.style.top = `${Math.max(0, p[1] - 16)}px`;
+        inp.value = "";
+      }
+      edAutoSize(inp);
       show(inp);
       inp.focus();
+      if (edTextRestore) inp.select();
       return;
     }
     e.preventDefault();
@@ -1898,15 +1988,22 @@
     edDrawing = null;
   }
 
+  function edAutoSize(inp) {
+    inp.style.width = `${Math.max(80, 24 + inp.value.length * 8)}px`;
+  }
+
   function commitEdText() {
     const inp = $("ffab-ed-text");
     if (inp.classList.contains("ffab-hidden") || !edState) return;
     const t = inp.value.trim();
+    const at = [+inp.dataset.x, +inp.dataset.y];
+    const color = edTextRestore ? edTextRestore.color : edState.color;
+    const restore = edTextRestore;
+    edTextRestore = null;
     hide(inp);
-    if (t) {
-      edState.marks.push({ tool: "text", color: edState.color, at: [+inp.dataset.x, +inp.dataset.y], text: t });
-      edRedraw();
-    }
+    if (t) edState.marks.push({ tool: "text", color, at, text: t });
+    else if (restore) edState.marks.push(restore); // emptied an existing label — keep the old words
+    edRedraw();
   }
 
   async function saveEditor() {
@@ -1914,26 +2011,11 @@
     if (i == null || !edState) return;
     const s = shots[i];
     const state = edState; // closeEditor nulls it — capture first
-    const src = $("ffab-ed-canvas");
     closeEditor();
     if (!s) return;
-    const img = new Image();
-    await new Promise((res, rej) => {
-      img.onload = res;
-      img.onerror = rej;
-      img.src = s.image;
-    }).catch(() => null);
-    if (img.naturalWidth) {
-      const out = document.createElement("canvas");
-      out.width = state.natW;
-      out.height = state.natH;
-      const ctx = out.getContext("2d");
-      ctx.drawImage(img, 0, 0);
-      const kx = out.width / src.width;
-      const ky = out.height / src.height;
-      for (const m of state.marks) edDrawMark(ctx, m, kx, ky, img);
-      s.image = out.toDataURL("image/png");
-    }
+    s.marks = state.marks.map((m) => edToNatural(m, 1 / state.kx, 1 / state.ky));
+    shotCache.delete(s); // the composite is stale — re-render from the pristine image
+    primeShot(s);
     await save();
     render();
   }
@@ -1942,14 +2024,27 @@
   edCanvas.addEventListener("pointerdown", onEdDown, true);
   edCanvas.addEventListener("pointermove", onEdMove, true);
   edCanvas.addEventListener("pointerup", onEdUp, true);
-  $("ffab-ed-text").addEventListener("keydown", (e) => {
+  const edTextInput = $("ffab-ed-text");
+  // Enter commits, Escape cancels/restores, and clicking away (toolbar, another
+  // mark) commits too — the label is never lost to a stray click.
+  edTextInput.addEventListener("keydown", (e) => {
     if (e.key === "Enter") commitEdText();
-    else if (e.key === "Escape") hide($("ffab-ed-text"));
+    else if (e.key === "Escape") {
+      hide(edTextInput);
+      if (edTextRestore && edState) {
+        edState.marks.push(edTextRestore);
+        edTextRestore = null;
+        edRedraw();
+      }
+    }
   });
+  edTextInput.addEventListener("blur", commitEdText);
+  edTextInput.addEventListener("input", () => edAutoSize(edTextInput));
 
   document.querySelectorAll("#ffab-editor [data-ed]").forEach((b) =>
     b.addEventListener("click", () => {
       if (!edState) return;
+      commitEdText(); // an open label must land in marks before undo/clear/save
       const act = b.dataset.ed;
       if (act === "pen" || act === "arrow" || act === "rect" || act === "blur" || act === "text") {
         edState.tool = act;
@@ -2177,7 +2272,7 @@
         L.push(
           `${i + 1}. ${s.note || "(no note)"} — ${Math.round(s.rect.width)}×${Math.round(s.rect.height)} · ${s.url}`
         );
-        L.push("", `![region ${i + 1}](${s.image})`, "");
+        L.push("", `![region ${i + 1}](${shotUrl(s)})`, "");
       });
     }
     L.push(
@@ -2365,6 +2460,7 @@
     basket = Array.isArray(rec.basket) ? rec.basket : [];
     steps = Array.isArray(rec.steps) ? rec.steps : [];
     shots = Array.isArray(rec.shots) ? rec.shots : [];
+    shots.forEach(primeShot);
     review = typeof rec.review === "string" ? rec.review : "";
     seq =
       typeof rec.seq === "number"

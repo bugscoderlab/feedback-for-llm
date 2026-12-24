@@ -156,7 +156,7 @@
   border-radius: 4px;
   background: #ffffff;
   color: #1a2233;
-  width: 140px;
+  min-width: 80px;
   z-index: 1;
 }
 #ffab-ed-text.ffab-hidden { display: none; }

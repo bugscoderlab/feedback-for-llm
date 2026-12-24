@@ -795,13 +795,19 @@ const HARNESS_JS = `
     await sleep(30);
     document.querySelector('#ffab-editor [data-ed="undo"]').click(); // drop the text mark
     document.querySelector('#ffab-editor [data-ed="save"]').click();
-    await sleep(200);
-    check("drawing bakes into the saved screenshot",
-      rec().shots[0].image !== imgBefore && rec().shots[0].image.indexOf("data:image/png") === 0);
+    await sleep(250);
+    check("drawing saves as editable marks over the pristine capture",
+      rec().shots[0].image === imgBefore &&
+        rec().shots[0].marks.length === 2 &&
+        rec().shots[0].marks.some((m) => m.tool === "pen") &&
+        rec().shots[0].marks.some((m) => m.tool === "arrow"));
+    check("the thumbnail shows the composited drawing",
+      document.querySelector(".ffab-shot-img").src !== imgBefore);
     check("the annotator closed after saving", $("ffab-editor").classList.contains("ffab-hidden"));
 
     // cancel discards the drawing
-    const imgKept = rec().shots[0].image;
+    const marksKept = JSON.stringify(rec().shots[0].marks);
+    const imgKept = document.querySelector(".ffab-shot-img").src;
     document.querySelector(".ffab-shot-img").click();
     await sleep(100);
     pe("pointerdown", 10, 10);
@@ -809,10 +815,13 @@ const HARNESS_JS = `
     document.querySelector('#ffab-editor [data-ed="cancel"]').click();
     await sleep(30);
     check("cancel discards the drawing",
-      rec().shots[0].image === imgKept && $("ffab-editor").classList.contains("ffab-hidden"));
+      JSON.stringify(rec().shots[0].marks) === marksKept &&
+        document.querySelector(".ffab-shot-img").src === imgKept &&
+        $("ffab-editor").classList.contains("ffab-hidden"));
 
-    // rectangle + blur/redaction tools, asserted at the pixel level
-    const imgPre = rec().shots[0].image;
+    // rectangle + blur/redaction tools, asserted at the pixel level (against
+    // the composited image the thumbnail shows)
+    const imgPre = document.querySelector(".ffab-shot-img").src;
     document.querySelector(".ffab-shot-img").click();
     await sleep(100);
     const pe2 = (type, x, y) => {
@@ -848,10 +857,68 @@ const HARNESS_JS = `
     const toNat = (dx, dy) => [Math.round(dx * natSize.w / cv.width), Math.round(dy * natSize.h / cv.height)];
     const [rx, ry] = toNat(10, 30); // on the rect's left border stroke
     const [ux2, uy2] = toNat(135, 95); // centre of the blurred region
+    const compNow = document.querySelector(".ffab-shot-img").src;
     check("the rect tool outlines its area",
-      (await pxAt(rec().shots[0].image, rx, ry)) !== (await pxAt(imgPre, rx, ry)));
+      (await pxAt(compNow, rx, ry)) !== (await pxAt(imgPre, rx, ry)));
     check("the blur tool redacts its region",
-      (await pxAt(rec().shots[0].image, ux2, uy2)) !== (await pxAt(imgPre, ux2, uy2)));
+      (await pxAt(compNow, ux2, uy2)) !== (await pxAt(imgPre, ux2, uy2)));
+
+    // text UX: the box says how to commit, blur commits too, and a placed
+    // label can be edited by clicking it (Esc restores the original words) —
+    // even across sessions, because marks persist in the record.
+    const imgBase = document.querySelector(".ffab-shot-img").src;
+    document.querySelector(".ffab-shot-img").click();
+    await sleep(100);
+    const pe3 = (type, x, y) => {
+      const r = cv.getBoundingClientRect();
+      cv.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, clientX: r.left + x, clientY: r.top + y, pointerId: 1, button: 0 }));
+    };
+    document.querySelector('#ffab-editor [data-ed="text"]').click();
+    pe3("pointerdown", 20, 60);
+    check("the text box explains how to commit",
+      $("ffab-ed-text").placeholder.toLowerCase().indexOf("enter") !== -1);
+    $("ffab-ed-text").value = "blur-commit";
+    $("ffab-ed-text").dispatchEvent(new Event("blur"));
+    await sleep(30);
+    document.querySelector('#ffab-editor [data-ed="undo"]').click(); // remove that label
+    document.querySelector('#ffab-editor [data-ed="save"]').click();
+    await sleep(250);
+    check("blur commits the label (undo returns the image to base)",
+      document.querySelector(".ffab-shot-img").src === imgBase);
+
+    const typeLabel = async (text, commitKey) => {
+      document.querySelector(".ffab-shot-img").click();
+      await sleep(100);
+      document.querySelector('#ffab-editor [data-ed="text"]').click();
+      pe3("pointerdown", 20, 60);
+      $("ffab-ed-text").value = text;
+      $("ffab-ed-text").dispatchEvent(new KeyboardEvent("keydown", { key: commitKey, bubbles: true }));
+      await sleep(30);
+      document.querySelector('#ffab-editor [data-ed="save"]').click();
+      await sleep(250);
+    };
+    await typeLabel("hello", "Enter");
+    const imgHello = document.querySelector(".ffab-shot-img").src;
+    check("Enter commits a label", imgHello !== imgBase);
+
+    // clicking the label reopens it, prefilled, for editing
+    document.querySelector(".ffab-shot-img").click();
+    await sleep(100);
+    document.querySelector('#ffab-editor [data-ed="text"]').click();
+    pe3("pointerdown", 20, 60);
+    check("clicking a label reopens it for editing",
+      !$("ffab-ed-text").classList.contains("ffab-hidden") && $("ffab-ed-text").value === "hello");
+    $("ffab-ed-text").value = "world";
+    $("ffab-ed-text").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await sleep(30);
+    document.querySelector('#ffab-editor [data-ed="save"]').click();
+    await sleep(250);
+    const imgWorld = document.querySelector(".ffab-shot-img").src;
+    check("editing a label changes the saved image", imgWorld !== imgHello);
+
+    await typeLabel("changed", "Escape");
+    check("Escape restores the original label",
+      document.querySelector(".ffab-shot-img").src === imgWorld);
 
     click($("ffab-dr-copy"));
     await sleep(60);
