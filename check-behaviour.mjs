@@ -790,6 +790,7 @@ const HARNESS_JS = `
     pe("pointerup", 70, 80);
     document.querySelector('#ffab-editor [data-ed="text"]').click();
     pe("pointerdown", 15, 95);
+    pe("pointerup", 15, 95);
     $("ffab-ed-text").value = "look here";
     $("ffab-ed-text").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     await sleep(30);
@@ -875,8 +876,9 @@ const HARNESS_JS = `
     };
     document.querySelector('#ffab-editor [data-ed="text"]').click();
     pe3("pointerdown", 20, 60);
+    pe3("pointerup", 20, 60);
     check("the toolbar guides the text tool",
-      $("ffab-ed-hint").textContent.indexOf("Click") !== -1 &&
+      $("ffab-ed-hint").textContent.indexOf("Drag a box") !== -1 &&
         document.activeElement === $("ffab-ed-text"),
       $("ffab-ed-hint").textContent);
     check("the text box explains how to commit",
@@ -895,6 +897,7 @@ const HARNESS_JS = `
       await sleep(100);
       document.querySelector('#ffab-editor [data-ed="text"]').click();
       pe3("pointerdown", 20, 60);
+      pe3("pointerup", 20, 60);
       $("ffab-ed-text").value = text;
       $("ffab-ed-text").dispatchEvent(new KeyboardEvent("keydown", { key: commitKey, bubbles: true }));
       await sleep(30);
@@ -910,6 +913,7 @@ const HARNESS_JS = `
     await sleep(100);
     document.querySelector('#ffab-editor [data-ed="text"]').click();
     pe3("pointerdown", 20, 60);
+    pe3("pointerup", 20, 60);
     check("clicking a label reopens it for editing",
       !$("ffab-ed-text").classList.contains("ffab-hidden") && $("ffab-ed-text").value === "hello");
     $("ffab-ed-text").value = "world";
@@ -923,6 +927,27 @@ const HARNESS_JS = `
     await typeLabel("changed", "Escape");
     check("Escape restores the original label",
       document.querySelector(".ffab-shot-img").src === imgWorld);
+
+    // dragging a box sizes the label input to that box
+    const imgPreBox = document.querySelector(".ffab-shot-img").src;
+    document.querySelector(".ffab-shot-img").click();
+    await sleep(100);
+    document.querySelector('#ffab-editor [data-ed="text"]').click();
+    pe3("pointerdown", 20, 100);
+    pe3("pointermove", 90, 100);
+    pe3("pointermove", 160, 118);
+    pe3("pointerup", 160, 118);
+    const wanted = 160 - 20;
+    check("dragging a box opens the label input at that size",
+      !$("ffab-ed-text").classList.contains("ffab-hidden") &&
+        Math.abs(parseInt($("ffab-ed-text").style.width, 10) - wanted) <= 8,
+      "width=" + $("ffab-ed-text").style.width + " want~" + wanted);
+    $("ffab-ed-text").value = "wide box";
+    $("ffab-ed-text").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await sleep(30);
+    document.querySelector('#ffab-editor [data-ed="save"]').click();
+    await sleep(250);
+    check("a dragged-box label saves", document.querySelector(".ffab-shot-img").src !== imgPreBox);
 
     click($("ffab-dr-copy"));
     await sleep(60);

@@ -1721,8 +1721,9 @@
   // and export — so a label stays editable: click it to change the words,
   // even in a later session, and undo reaches back across sessions.
   let editing = null; // shots index while the editor is open
-  let edState = null; // { natW, natH, srcDisp, marks, tool, color, width }
+  let edState = null; // { natW, natH, kx, ky, srcDisp, marks, tool, color, width }
   let edDrawing = null; // the mark being drawn right now
+  let edTextBox = null; // drag rectangle sizing a text label (text tool)
   let edTextRestore = null; // the label being edited, to put back on Escape
 
   /* The composite (image + marks) rendered for thumbnails and export. Cached
@@ -1786,7 +1787,7 @@
     arrow: "Drag from where → to what you're pointing at",
     rect: "Drag around the area to box it",
     blur: "Drag over what to hide",
-    text: "Click where the label goes — Enter commits",
+    text: "Drag a box for the label, or just click — Enter commits",
   };
 
   function openEditor(i) {
@@ -1825,6 +1826,7 @@
         width: 3,
       };
       edDrawing = null;
+      edTextBox = null;
       edTextRestore = null;
       edRedraw();
       $("ffab-ed-hint").textContent = ED_HINTS[edState.tool];
@@ -1841,6 +1843,7 @@
     editing = null;
     edState = null;
     edDrawing = null;
+    edTextBox = null;
     edTextRestore = null;
   }
 
@@ -1928,49 +1931,31 @@
     const ctx = c.getContext("2d");
     ctx.clearRect(0, 0, c.width, c.height);
     for (const m of edState.marks) edDrawMark(ctx, m, 1, 1, edState.srcDisp);
+    if (edTextBox) {
+      // live preview of the label box being dragged
+      ctx.save();
+      ctx.strokeStyle = "rgba(79,70,229,0.85)";
+      ctx.lineWidth = 1;
+      ctx.setLineDash([4, 3]);
+      ctx.strokeRect(
+        Math.min(edTextBox.from[0], edTextBox.to[0]),
+        Math.min(edTextBox.from[1], edTextBox.to[1]),
+        Math.abs(edTextBox.to[0] - edTextBox.from[0]),
+        Math.abs(edTextBox.to[1] - edTextBox.from[1])
+      );
+      ctx.restore();
+    }
   }
 
   function onEdDown(e) {
     if (editing == null || !edState) return;
     if (e.target !== $("ffab-ed-canvas")) return;
     if (edState.tool === "text") {
+      // drag a box to size the label; a plain click keeps the auto-width flow
       commitEdText(); // settle any open input first — blur ordering is unreliable
       e.preventDefault(); // keep focus on the label input: the pointerdown default would steal it back
-      const p = edPos(e);
-      const inp = $("ffab-ed-text");
-      // clicking an existing label reopens it for editing (Esc restores it)
-      const c = $("ffab-ed-canvas");
-      const ctx = c.getContext("2d");
-      ctx.font = '600 14px -apple-system, "Segoe UI", Roboto, sans-serif';
-      const hit = edState.marks.findIndex(
-        (m) =>
-          m.tool === "text" &&
-          p[0] >= m.at[0] - 6 &&
-          p[0] <= m.at[0] + ctx.measureText(m.text).width + 8 &&
-          p[1] >= m.at[1] - 18 &&
-          p[1] <= m.at[1] + 10
-      );
-      if (hit !== -1) {
-        const mark = edState.marks.splice(hit, 1)[0]; // lifted out: commit re-inserts, Escape puts it back
-        edTextRestore = mark;
-        inp.dataset.x = mark.at[0];
-        inp.dataset.y = mark.at[1];
-        inp.style.left = `${mark.at[0]}px`;
-        inp.style.top = `${Math.max(0, mark.at[1] - 16)}px`;
-        inp.value = mark.text;
-      } else {
-        edTextRestore = null;
-        inp.dataset.x = p[0];
-        inp.dataset.y = p[1];
-        inp.style.left = `${p[0]}px`;
-        inp.style.top = `${Math.max(0, p[1] - 16)}px`;
-        inp.value = "";
-      }
-      edAutoSize(inp);
-      show(inp);
-      inp.focus();
-      if (edTextRestore) inp.select();
-      if (document.activeElement !== inp) inp.focus(); // some browsers need a second nudge
+      edTextBox = { from: edPos(e), to: edPos(e) };
+      edRedraw();
       return;
     }
     e.preventDefault();
@@ -1989,20 +1974,75 @@
   }
 
   function onEdMove(e) {
-    if (!edDrawing) return;
+    if (!edDrawing && !edTextBox) return;
     e.preventDefault();
     const p = edPos(e);
-    if (edDrawing.tool === "pen") edDrawing.points.push(p);
+    if (edTextBox) edTextBox.to = p;
+    else if (edDrawing.tool === "pen") edDrawing.points.push(p);
     else edDrawing.to = p;
     edRedraw();
   }
 
   function onEdUp() {
+    if (edTextBox && edState) {
+      const b = edTextBox;
+      edTextBox = null;
+      const w = Math.abs(b.to[0] - b.from[0]);
+      const h = Math.abs(b.to[1] - b.from[1]);
+      // a real drag sizes the label box; a stray click keeps the auto-width flow
+      if (w < 8 && h < 8) placeTextInput(b.from, null);
+      else placeTextInput([Math.min(b.from[0], b.to[0]), Math.min(b.from[1], b.to[1])], Math.max(60, Math.round(w)));
+      edRedraw();
+      return;
+    }
     edDrawing = null;
   }
 
+  /* Open the label input at `p` ([x,y] display coords). `width` (from a drag)
+     becomes the input's minimum width; null auto-sizes. A plain click on an
+     existing label reopens it for editing instead (Esc restores it). */
+  function placeTextInput(p, width) {
+    const inp = $("ffab-ed-text");
+    const ctx = $("ffab-ed-canvas").getContext("2d");
+    ctx.font = '600 14px -apple-system, "Segoe UI", Roboto, sans-serif';
+    const hit =
+      width == null
+        ? edState.marks.findIndex(
+            (m) =>
+              m.tool === "text" &&
+              p[0] >= m.at[0] - 6 &&
+              p[0] <= m.at[0] + ctx.measureText(m.text).width + 8 &&
+              p[1] >= m.at[1] - 18 &&
+              p[1] <= m.at[1] + 10
+          )
+        : -1;
+    if (hit !== -1) {
+      const mark = edState.marks.splice(hit, 1)[0]; // lifted out: commit re-inserts, Escape puts it back
+      edTextRestore = mark;
+      inp.dataset.x = mark.at[0];
+      inp.dataset.y = mark.at[1];
+      inp.style.left = `${mark.at[0]}px`;
+      inp.style.top = `${Math.max(0, mark.at[1] - 16)}px`;
+      inp.value = mark.text;
+    } else {
+      edTextRestore = null;
+      inp.dataset.x = p[0];
+      inp.dataset.y = p[1];
+      inp.style.left = `${p[0]}px`;
+      inp.style.top = `${Math.max(0, p[1] - 16)}px`;
+      inp.value = "";
+    }
+    inp.dataset.minw = width || "";
+    edAutoSize(inp);
+    show(inp);
+    inp.focus();
+    if (edTextRestore) inp.select();
+    if (document.activeElement !== inp) inp.focus(); // some browsers need a second nudge
+  }
+
   function edAutoSize(inp) {
-    inp.style.width = `${Math.max(80, 24 + inp.value.length * 8)}px`;
+    const min = +inp.dataset.minw || 80;
+    inp.style.width = `${Math.max(min, 24 + inp.value.length * 8)}px`;
   }
 
   function commitEdText() {
@@ -2061,11 +2101,12 @@
       const act = b.dataset.ed;
       if (act === "pen" || act === "arrow" || act === "rect" || act === "blur" || act === "text") {
         edState.tool = act;
+        edTextBox = null;
         $("ffab-ed-hint").textContent = ED_HINTS[act];
         document
           .querySelectorAll("#ffab-editor [data-ed].ffab-ed-tool")
           .forEach((x) => x.classList.toggle("ffab-on", x === b));
-        edCanvas.style.cursor = act === "text" ? "text" : "crosshair";
+        edCanvas.style.cursor = "crosshair";
       } else if (act === "undo") {
         edState.marks.pop();
         edRedraw();
