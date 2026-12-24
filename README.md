@@ -46,12 +46,14 @@ unsigned zip — load it unpacked, or upload it to the Chrome Web Store.
   brief or the JSON into your LLM agent carries the picture with it.
 - **💾 Save remarks** — numbered markers pin to elements (click one to reopen
   and edit its comment), persist per page in `browser.storage.local` (survive
-  reloads and restarts). Each picked element also wears a **persistent outline
-  at the spot where it was picked** (the pick-time rect is recorded — page
-  coordinates, or viewport coordinates for elements inside `position:fixed`
-  drawers/modals), so neither scrolling, a re-render, nor an animated drawer
-  can drag the indicator off the element. Both layers are independently
-  switchable from the drawer, and the choices persist across pages.
+  reloads and restarts). Each picked element also wears a **persistent outline**,
+  and both indicators **track the live element on every paint** — scrolling
+  (the page or an inner container), zoom, and layout shifts all keep them
+  glued to it. When the element no longer exists (drawer closed, row removed),
+  they fall back to the recorded pick spot: page coordinates, or viewport
+  coordinates for elements that were inside `position:fixed` drawers/modals.
+  Badges and outlines toggle independently from the drawer, and the choices
+  persist across pages.
 - **Drawer** — locate / resolve / reopen / delete remarks, unmark basketed elements,
   locate or drop individual steps, and accept a raw CSS selector from Firefox Inspect.
 - **📋 Copy / ⬇ Save / 📂 Load** — Copy puts the markdown brief on the

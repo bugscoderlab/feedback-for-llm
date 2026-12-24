@@ -1296,13 +1296,25 @@
 
   /* ---------------- on-page indicators: outlines + number badges ---------------- */
 
-  /* The picked element's box in viewport coordinates. The recorded pick-time
-     rect wins — layouts shift, and a live re-query can land on a different
-     box than the reviewer saw. `pin: "fixed"` entries keep viewport
-     coordinates (they don't scroll); flow entries subtract the scroll offset
-     from their page coordinates. The live element is only the fallback for
-     records saved before the rect existed. Returns null when unplaceable. */
+  /* The picked element's box in viewport coordinates. The LIVE element leads:
+     a re-query on each paint means scrolling (page or an inner container),
+     zoom, and layout shifts all keep the indicator glued to the element — it
+     follows, never lags. When the selector no longer resolves (element
+     removed, drawer closed), the recorded pick-time rect is the ghost
+     fallback: `pin: "fixed"` entries keep viewport coordinates (they don't
+     scroll); flow entries subtract the scroll offset from their page
+     coordinates. Returns null when there is nowhere to pin. */
   function entryBox(entry) {
+    let el = null;
+    try {
+      el = document.querySelector(entry.selector);
+    } catch {
+      /* invalid selector — fall through to the recorded rect */
+    }
+    if (el) {
+      const r = el.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0) return { left: r.left, top: r.top, width: r.width, height: r.height };
+    }
     if (entry.rect && typeof entry.rect.left === "number" && entry.rect.width > 0) {
       return entry.pin === "fixed"
         ? { left: entry.rect.left, top: entry.rect.top, width: entry.rect.width, height: entry.rect.height }
@@ -1313,16 +1325,7 @@
             height: entry.rect.height,
           };
     }
-    let el = null;
-    try {
-      el = document.querySelector(entry.selector);
-    } catch {
-      /* invalid selector — unplaceable */
-    }
-    if (!el) return null;
-    const r = el.getBoundingClientRect();
-    if (r.width === 0 && r.height === 0) return null;
-    return { left: r.left, top: r.top, width: r.width, height: r.height };
+    return null;
   }
 
   const offScreen = (b) =>

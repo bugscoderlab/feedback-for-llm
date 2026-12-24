@@ -391,19 +391,19 @@ const HARNESS_JS = `
     check("saving writes the note back, adding no remark",
       rec().annotations.length === 3 && rec().annotations[0].note.indexOf("(edited)") !== -1);
 
-    // 7f-b. the marker stays pinned to the PICKED spot — a layout shift must
-    // not drag the number to the element's new box.
-    const pinnedAt = marker1.style.left + " / " + marker1.style.top;
+    // 7f-b. the indicator FOLLOWS its element: a layout shift moves the badge
+    // with the element (tracked live on every paint), never left behind.
+    const beforeTop = parseFloat(marker1.style.top);
     $("save").style.marginTop = "260px";
     dispatchEvent(new Event("resize"));
-    await sleep(60);
-    const marker1Shifted = [...document.querySelectorAll("#ffab-markers .ffab-marker")].find((m) => m.textContent === "1");
-    check("a layout shift does not move the pinned marker",
-      !!marker1Shifted && marker1Shifted.style.left + " / " + marker1Shifted.style.top === pinnedAt,
-      pinnedAt + " -> " + (marker1Shifted ? marker1Shifted.style.left + " / " + marker1Shifted.style.top : "gone"));
+    await sleep(120);
+    const marker1Moved = [...document.querySelectorAll("#ffab-markers .ffab-marker")].find((m) => m.textContent === "1");
+    check("a layout shift moves the badge with its element",
+      !!marker1Moved && Math.abs(parseFloat(marker1Moved.style.top) - (beforeTop + 260)) < 0.5,
+      beforeTop + " -> " + (marker1Moved ? marker1Moved.style.top : "gone"));
     $("save").style.marginTop = "";
     dispatchEvent(new Event("resize"));
-    await sleep(30);
+    await sleep(120);
 
     // 7g. picking reaches inside iframes: the subframe relay mirrors the
     // crosshair and forwards the pick to the top frame. The harness is not a
@@ -642,12 +642,45 @@ const HARNESS_JS = `
       badgeFxScrolled ? badgeFxScrolled.style.top : "gone");
     check("scrolling moves a flow badge with the page",
       !!badgeFlowScrolled && Math.abs(parseFloat(badgeFlowScrolled.style.top) - (af.rect.top - 100)) < 0.5,
-      "want " + String(af.num) + " at " + (af.rect.top - 100) + "; have " +
-        JSON.stringify([...document.querySelectorAll("#ffab-markers .ffab-marker")].map((m) => m.textContent + "@" + m.style.top)) +
-        " scrollY=" + scrollY);
+      badgeFlowScrolled ? badgeFlowScrolled.style.top : "gone");
 
-    // drop the two probe remarks and put the page back as it was
+    // the indicator also follows elements inside a scrolling CONTAINER — the
+    // case where a scroll-offset pin can never work, because the window
+    // never scrolls.
+    const scHost = document.createElement("div");
+    scHost.style.cssText = "height:80px;overflow:auto;border:1px solid #ccc;margin:8px 40px;width:320px";
+    const scPad = document.createElement("div");
+    scPad.style.height = "260px"; // tall enough that scrollTop=120 is not clamped
+    const scBtn = document.createElement("button");
+    scBtn.id = "sc-btn";
+    scBtn.textContent = "deep";
+    scHost.append(scPad, scBtn);
+    document.body.prepend(scHost);
+    window.scrollTo(0, 0); // start from a known, fully visible position
+    await sleep(30);
+    click($("ffab-dr-pick"));
+    click(scBtn);
+    await sleep(60);
+    $("ffab-ap-note").value = "container child";
+    click($("ffab-ap-save"));
+    await sleep(60);
+    const asc = rec().annotations[rec().annotations.length - 1];
+    const scBadge = () => findBadge(asc.num);
+    const scTopBefore = parseFloat(scBadge().style.top);
+    scHost.scrollTop = 120;
+    scHost.dispatchEvent(new Event("scroll", { bubbles: true }));
+    await sleep(120);
+    const scAfter = scBadge();
+    check("scrolling a container moves the badge with its element",
+      !!scAfter && Math.abs(parseFloat(scAfter.style.top) - (scTopBefore - 120)) < 1,
+      scTopBefore + " -> " + (scAfter ? scAfter.style.top : "gone; badges=" +
+        JSON.stringify([...document.querySelectorAll("#ffab-markers .ffab-marker")].map((m) => m.textContent))));
+    scHost.remove();
+
+    // drop the three probe remarks and put the page back as it was
     const delLast = () => document.querySelector('.ffab-ann-tools [data-act="del"][data-i="' + (rec().annotations.length - 1) + '"]');
+    delLast().click();
+    await sleep(40);
     delLast().click();
     await sleep(40);
     delLast().click();

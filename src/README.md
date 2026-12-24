@@ -51,12 +51,15 @@ comments in `background.js` and `content.js`.
 - **💾 Save remark** — numbered markers pin to the elements; **clicking a
   marker reopens its popover with the note prefilled**, so the comment can be
   read and edited in place. Each picked element also gets a **persistent
-  outline** drawn at its recorded pick-time rect — page coordinates for flow
-  content, viewport coordinates for elements under a `position:fixed`
-  ancestor (drawers, modals) — so scrolling and layout shifts cannot strand
-  the indicator. Two drawer checkboxes turn the badges and the outlines off
-  and on independently; the choices persist. Remarks persist per page in
-  `browser.storage.local` (survive reloads and browser restarts).
+  outline**, and both indicators track the live element on every paint — page
+  scroll, inner-container scroll, zoom, layout shifts — so they follow the
+  element rather than going stale. When the element is gone (drawer closed,
+  row removed), the recorded pick-time rect takes over as a ghost: page
+  coordinates for flow content, viewport coordinates for elements that were
+  under a `position:fixed` ancestor (drawers, modals). Two drawer checkboxes
+  turn the badges and the outlines off and on independently; the choices
+  persist. Remarks persist per page in `browser.storage.local` (survive
+  reloads and browser restarts).
 - **Drawer** — every remark with *locate* (scrolls to the element and flashes
   it), *resolve/reopen*, and *delete*; every step with *locate* and *drop*.
   Footer accepts a raw CSS selector pasted from Firefox Inspect. **🗑 Clear all**
