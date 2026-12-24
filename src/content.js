@@ -312,10 +312,12 @@
       e.stopPropagation();
       lastQuery = 0; // re-arm the throttle so the next move sees fresh state
       try {
+        const target = { selector: buildSelector(e.target), ...(await describeElement(e.target)) };
+        delete target.rect; // frame-local coordinates — meaningless in the top document
         await browser.runtime.sendMessage({
           type: "ffab:relay-pick",
           mode: armed,
-          target: { selector: buildSelector(e.target), ...(await describeElement(e.target)) },
+          target,
         });
       } catch {
         /* the top frame is gone */
@@ -1091,6 +1093,14 @@
   }
 
   async function describeElement(el) {
+    // Pin the marker to where the element actually was when picked: layouts
+    // shift (SPAs re-render, drawers animate, lazy content loads), and a live
+    // re-query at paint time can land on a different box than the reviewer
+    // clicked. Recorded in page coordinates so scrolling and reloads keep the
+    // marker glued to the picked spot. Read synchronously — an await between
+    // pick and measure lets a re-render move the element in between.
+    const r0 = el.getBoundingClientRect();
+    const rect = { left: r0.left + scrollX, top: r0.top + scrollY, width: r0.width, height: r0.height };
     const docCtx = `${document.title || "(untitled)"} · ${location.host}${location.pathname}`;
     let label = el.tagName.toLowerCase();
     let content = "";
@@ -1140,7 +1150,7 @@
         content = text.slice(0, 120);
       }
     }
-    return { docCtx, label, content: (content || "").slice(0, 140), ...(await reactInfo(el)) };
+    return { docCtx, label, content: (content || "").slice(0, 140), rect, ...(await reactInfo(el)) };
   }
 
   /* ---------------- popover ---------------- */
@@ -1241,52 +1251,65 @@
 
   /* ---------------- markers ---------------- */
 
+  /* Where a marker pins. Recorded pick-time rect (page coordinates) wins —
+     layouts shift, and a live re-query can land on a different box than the
+     reviewer saw; the live element is only the fallback for records saved
+     before the rect existed. Returns null when there is nowhere to pin. */
+  function markerPos(entry) {
+    if (entry.rect && typeof entry.rect.left === "number" && entry.rect.width > 0) {
+      return {
+        left: entry.rect.left + entry.rect.width - scrollX,
+        top: entry.rect.top - scrollY,
+      };
+    }
+    let el = null;
+    try {
+      el = document.querySelector(entry.selector);
+    } catch {
+      /* invalid selector — no marker */
+    }
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    if (r.width === 0 && r.height === 0) return null;
+    return { left: r.right, top: r.top };
+  }
+
   function renderMarkers() {
     const box = $("ffab-markers");
     box.innerHTML = "";
-    annotations.forEach((a) => {
-      let el = null;
-      try {
-        el = document.querySelector(a.selector);
-      } catch {
-        /* invalid selector — marker skipped */
-      }
-      if (!el) return;
-      const r = el.getBoundingClientRect();
-      if (r.width === 0 && r.height === 0) return;
+    const paint = (entry, cls, text, title, onClick, sel) => {
+      const pos = markerPos(entry);
+      if (!pos) return;
+      // Far off-screen (scrolled away or the recorded spot left the viewport):
+      // nothing to point at — hiding beats a badge stranded at the edge.
+      if (pos.left < -30 || pos.top < -30 || pos.left > innerWidth + 30 || pos.top > innerHeight + 30) return;
       const m = document.createElement("div");
-      m.className = "ffab-marker" + (a.status === "resolved" ? " ffab-resolved" : "");
-      m.textContent = a.num;
-      m.title = a.note;
-      m.style.left = `${Math.min(r.right, innerWidth - 10)}px`;
-      m.style.top = `${Math.max(r.top, 14)}px`;
-      m.addEventListener("click", () =>
-        openEditPopover(a, parseFloat(m.style.left) + 18, parseFloat(m.style.top) + 14)
-      );
+      m.className = cls;
+      m.textContent = text;
+      m.title = title;
+      if (sel) m.dataset.sel = sel;
+      m.style.left = `${Math.min(pos.left, innerWidth - 10)}px`;
+      m.style.top = `${Math.max(pos.top, 14)}px`;
+      m.addEventListener("click", () => onClick(m));
       box.appendChild(m);
-    });
+    };
+    annotations.forEach((a) =>
+      paint(
+        a,
+        "ffab-marker" + (a.status === "resolved" ? " ffab-resolved" : ""),
+        a.num,
+        a.note,
+        (m) => openEditPopover(a, parseFloat(m.style.left) + 18, parseFloat(m.style.top) + 14)
+      )
+    );
     // basket items get their own ✕ badge so marked-for-removal elements are
     // readable at a glance, distinct from the numbered remark markers
-    basket.forEach((b) => {
-      let el = null;
-      try {
-        el = document.querySelector(b.selector);
-      } catch {
-        /* invalid selector — marker skipped */
-      }
-      if (!el) return;
-      const r = el.getBoundingClientRect();
-      if (r.width === 0 && r.height === 0) return;
-      const m = document.createElement("div");
-      m.className = "ffab-marker ffab-marker-del";
-      m.textContent = "✕";
-      m.title = `Remove: ${b.label || b.selector}`;
-      m.dataset.sel = b.selector;
-      m.style.left = `${Math.min(r.right, innerWidth - 10)}px`;
-      m.style.top = `${Math.max(r.top, 14)}px`;
-      m.addEventListener("click", () => show($("ffab-drawer")));
-      box.appendChild(m);
-    });
+    basket.forEach((b) =>
+      paint(b, "ffab-marker ffab-marker-del", "✕", `Remove: ${b.label || b.selector}`, () =>
+        show($("ffab-drawer")),
+      b.selector
+      )
+    );
   }
 
   let markersQueued = false;

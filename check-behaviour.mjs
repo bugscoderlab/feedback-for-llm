@@ -361,6 +361,19 @@ const HARNESS_JS = `
       rec().annotations[1].selector + " / " + rec().annotations[2].selector);
     check("each remark pins its own marker",
       document.querySelectorAll("#ffab-markers .ffab-marker").length === 3);
+    check("each pick records the element's page rect",
+      rec().annotations.every((a) => a.rect && a.rect.width > 0 && a.rect.top >= 0));
+    const a0 = rec().annotations[0];
+    const marker1 = [...document.querySelectorAll("#ffab-markers .ffab-marker")].find((m) => m.textContent === "1");
+    const expectLeft = Math.min(a0.rect.left + a0.rect.width, innerWidth - 10);
+    const expectTop = Math.max(a0.rect.top, 14);
+    check("the marker sits at the recorded pick position",
+      !!marker1 &&
+        Math.abs(parseFloat(marker1.style.left) - expectLeft) < 0.01 &&
+        Math.abs(parseFloat(marker1.style.top) - expectTop) < 0.01,
+      "marker=" + (marker1 ? marker1.style.left + " / " + marker1.style.top : "none") +
+        " expected=" + expectLeft + " / " + expectTop +
+        " rect=" + JSON.stringify(a0.rect) + " sel=" + a0.selector);
     click($("ffab-fab")); // put the drawer back as it was
     await sleep(30);
 
@@ -377,6 +390,20 @@ const HARNESS_JS = `
     await sleep(30);
     check("saving writes the note back, adding no remark",
       rec().annotations.length === 3 && rec().annotations[0].note.indexOf("(edited)") !== -1);
+
+    // 7f-b. the marker stays pinned to the PICKED spot — a layout shift must
+    // not drag the number to the element's new box.
+    const pinnedAt = marker1.style.left + " / " + marker1.style.top;
+    $("save").style.marginTop = "260px";
+    dispatchEvent(new Event("resize"));
+    await sleep(60);
+    const marker1Shifted = [...document.querySelectorAll("#ffab-markers .ffab-marker")].find((m) => m.textContent === "1");
+    check("a layout shift does not move the pinned marker",
+      !!marker1Shifted && marker1Shifted.style.left + " / " + marker1Shifted.style.top === pinnedAt,
+      pinnedAt + " -> " + (marker1Shifted ? marker1Shifted.style.left + " / " + marker1Shifted.style.top : "gone"));
+    $("save").style.marginTop = "";
+    dispatchEvent(new Event("resize"));
+    await sleep(30);
 
     // 7g. picking reaches inside iframes: the subframe relay mirrors the
     // crosshair and forwards the pick to the top frame. The harness is not a
@@ -771,6 +798,8 @@ const HARNESS_JS = `
     await sleep(80);
     check("load replaces the record",
       rec().annotations.length === 1 && rec().annotations[0].note === "loaded from paste");
+    check("a record without rects still gets markers (live fallback)",
+      [...document.querySelectorAll("#ffab-markers .ffab-marker")].some((m) => m.textContent === "1"));
     check("load restores steps, review, and seq",
       rec().steps.length === 1 && rec().review === "loaded review" && rec().seq === 2);
     check("the review box shows the loaded review", $("ffab-dr-review-note").value === "loaded review");
