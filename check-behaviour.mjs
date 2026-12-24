@@ -85,7 +85,9 @@ function makePng(width, height) {
     raw[y * (width * 4 + 1)] = 0; // filter: none
     for (let x = 0; x < width; x++) {
       const o = y * (width * 4 + 1) + 1 + x * 4;
-      raw[o] = 200; raw[o + 1] = 60; raw[o + 2] = 60; raw[o + 3] = 255;
+      // a gradient, not a solid: pixel-level assertions (blur!) need values
+      // that change from pixel to pixel
+      raw[o] = x % 256; raw[o + 1] = y % 256; raw[o + 2] = 128; raw[o + 3] = 255;
     }
   }
   const chunk = (type, data) => {
@@ -808,6 +810,48 @@ const HARNESS_JS = `
     await sleep(30);
     check("cancel discards the drawing",
       rec().shots[0].image === imgKept && $("ffab-editor").classList.contains("ffab-hidden"));
+
+    // rectangle + blur/redaction tools, asserted at the pixel level
+    const imgPre = rec().shots[0].image;
+    document.querySelector(".ffab-shot-img").click();
+    await sleep(100);
+    const pe2 = (type, x, y) => {
+      const r = cv.getBoundingClientRect();
+      cv.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, clientX: r.left + x, clientY: r.top + y, pointerId: 1, button: 0 }));
+    };
+    document.querySelector('#ffab-editor [data-ed="rect"]').click();
+    pe2("pointerdown", 10, 10);
+    pe2("pointermove", 90, 50);
+    pe2("pointerup", 90, 50);
+    document.querySelector('#ffab-editor [data-ed="blur"]').click();
+    pe2("pointerdown", 100, 60);
+    pe2("pointermove", 170, 130);
+    pe2("pointerup", 170, 130);
+    document.querySelector('#ffab-editor [data-ed="save"]').click();
+    await sleep(200);
+    const natSize = await (async () => {
+      const im = new Image();
+      await new Promise((r) => { im.onload = r; im.src = rec().shots[0].image; });
+      return { w: im.naturalWidth, h: im.naturalHeight };
+    })();
+    const pxAt = async (url, x, y) => {
+      const im = new Image();
+      await new Promise((r) => { im.onload = r; im.src = url; });
+      const c = document.createElement("canvas");
+      c.width = im.naturalWidth;
+      c.height = im.naturalHeight;
+      const g = c.getContext("2d");
+      g.drawImage(im, 0, 0);
+      const d = g.getImageData(x, y, 1, 1).data;
+      return d[0] + "," + d[1] + "," + d[2];
+    };
+    const toNat = (dx, dy) => [Math.round(dx * natSize.w / cv.width), Math.round(dy * natSize.h / cv.height)];
+    const [rx, ry] = toNat(10, 30); // on the rect's left border stroke
+    const [ux2, uy2] = toNat(135, 95); // centre of the blurred region
+    check("the rect tool outlines its area",
+      (await pxAt(rec().shots[0].image, rx, ry)) !== (await pxAt(imgPre, rx, ry)));
+    check("the blur tool redacts its region",
+      (await pxAt(rec().shots[0].image, ux2, uy2)) !== (await pxAt(imgPre, ux2, uy2)));
 
     click($("ffab-dr-copy"));
     await sleep(60);

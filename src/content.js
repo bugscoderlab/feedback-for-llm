@@ -524,6 +524,8 @@
       <div class="ffab-ed-bar">
         <button class="ffab-ed-tool ffab-on" data-ed="pen" title="Draw freehand">✏️ Pen</button>
         <button class="ffab-ed-tool" data-ed="arrow" title="Point at something">➡️ Arrow</button>
+        <button class="ffab-ed-tool" data-ed="rect" title="Box an area">▭ Rect</button>
+        <button class="ffab-ed-tool" data-ed="blur" title="Blur/redact an area">⬛ Blur</button>
         <button class="ffab-ed-tool" data-ed="text" title="Add a label">🅣 Text</button>
         <span class="ffab-ed-sep"></span>
         <button class="ffab-ed-color ffab-on" data-color="#e5484d" style="background:#e5484d" title="Red"></button>
@@ -1737,7 +1739,19 @@
       c.width = w;
       c.height = h;
       c.style.cursor = "crosshair";
-      edState = { natW: probe.naturalWidth, natH: probe.naturalHeight, marks: [], tool: "pen", color: "#e5484d", width: 3 };
+      const disp = document.createElement("canvas"); // display-sized copy the blur tool can sample
+      disp.width = w;
+      disp.height = h;
+      disp.getContext("2d").drawImage(probe, 0, 0, w, h);
+      edState = {
+        natW: probe.naturalWidth,
+        natH: probe.naturalHeight,
+        srcDisp: disp,
+        marks: [],
+        tool: "pen",
+        color: "#e5484d",
+        width: 3,
+      };
       edDrawing = null;
       edRedraw();
       show($("ffab-editor"));
@@ -1761,8 +1775,10 @@
   }
 
   /* One mark, drawn at any scale: kx/ky map editor (display) coordinates to
-     the image's natural size for the Save-time composite; 1/1 while editing. */
-  function edDrawMark(ctx, m, kx, ky) {
+     the image's natural size for the Save-time composite; 1/1 while editing.
+     `src` is the UN-annotated image at the matching scale — the blur tool
+     samples it to pixelate its region. */
+  function edDrawMark(ctx, m, kx, ky, src) {
     const k = (kx + ky) / 2;
     ctx.strokeStyle = m.color;
     ctx.fillStyle = m.color;
@@ -1788,6 +1804,36 @@
       ctx.moveTo(x2, y2);
       ctx.lineTo(x2 - head * Math.cos(ang + 0.45), y2 - head * Math.sin(ang + 0.45));
       ctx.stroke();
+    } else if (m.tool === "rect") {
+      const x = Math.min(m.from[0], m.to[0]) * kx;
+      const y = Math.min(m.from[1], m.to[1]) * ky;
+      const w = Math.abs(m.to[0] - m.from[0]) * kx;
+      const h = Math.abs(m.to[1] - m.from[1]) * ky;
+      if (w < 2 || h < 2) return;
+      ctx.strokeRect(x, y, w, h);
+    } else if (m.tool === "blur") {
+      const x = Math.min(m.from[0], m.to[0]) * kx;
+      const y = Math.min(m.from[1], m.to[1]) * ky;
+      const w = Math.abs(m.to[0] - m.from[0]) * kx;
+      const h = Math.abs(m.to[1] - m.from[1]) * ky;
+      if (w < 4 || h < 4 || !src) return;
+      // Pixelate: downscale the region to a handful of blocks, then upscale
+      // with smoothing off — reads as redaction, unlike a smear.
+      const tw = Math.max(1, Math.round(w / 14));
+      const th = Math.max(1, Math.round(h / 14));
+      const t = document.createElement("canvas");
+      t.width = tw;
+      t.height = th;
+      t.getContext("2d").drawImage(src, x, y, w, h, 0, 0, tw, th);
+      const smooth = ctx.imageSmoothingEnabled;
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(t, 0, 0, tw, th, x, y, w, h);
+      ctx.imageSmoothingEnabled = smooth;
+      ctx.save();
+      ctx.strokeStyle = "rgba(20,24,45,0.35)"; // a hair of definition on the boundary
+      ctx.lineWidth = Math.max(1, k);
+      ctx.strokeRect(x, y, w, h);
+      ctx.restore();
     } else if (m.tool === "text") {
       const size = 14 * k;
       ctx.font = `600 ${size}px -apple-system, "Segoe UI", Roboto, sans-serif`;
@@ -1806,7 +1852,7 @@
     const c = $("ffab-ed-canvas");
     const ctx = c.getContext("2d");
     ctx.clearRect(0, 0, c.width, c.height);
-    for (const m of edState.marks) edDrawMark(ctx, m, 1, 1);
+    for (const m of edState.marks) edDrawMark(ctx, m, 1, 1, edState.srcDisp);
   }
 
   function onEdDown(e) {
@@ -1834,7 +1880,7 @@
     edDrawing =
       edState.tool === "pen"
         ? { tool: "pen", color: edState.color, width: edState.width, points: [p] }
-        : { tool: "arrow", color: edState.color, width: edState.width, from: p, to: p };
+        : { tool: edState.tool, color: edState.color, width: edState.width, from: p, to: p };
     edState.marks.push(edDrawing);
     edRedraw();
   }
@@ -1885,7 +1931,7 @@
       ctx.drawImage(img, 0, 0);
       const kx = out.width / src.width;
       const ky = out.height / src.height;
-      for (const m of state.marks) edDrawMark(ctx, m, kx, ky);
+      for (const m of state.marks) edDrawMark(ctx, m, kx, ky, img);
       s.image = out.toDataURL("image/png");
     }
     await save();
@@ -1905,7 +1951,7 @@
     b.addEventListener("click", () => {
       if (!edState) return;
       const act = b.dataset.ed;
-      if (act === "pen" || act === "arrow" || act === "text") {
+      if (act === "pen" || act === "arrow" || act === "rect" || act === "blur" || act === "text") {
         edState.tool = act;
         document
           .querySelectorAll("#ffab-editor [data-ed].ffab-ed-tool")

@@ -44,9 +44,11 @@ unsigned zip — load it unpacked, or upload it to the Chrome Web Store.
   page, and travels with the record: the markdown brief embeds it as a
   `![region n](data:…)` image, and **Load** (paste JSON) restores it. Pasting the
   brief or the JSON into your LLM agent carries the picture with it.
-  **Click a thumbnail to draw on it** — pen, arrow, and text labels in three
-  colors and three widths, with undo; the strokes bake into the PNG on Save,
-  so the annotated image is what the agent sees in the brief and the JSON.
+  **Click a thumbnail to draw on it** — pen, arrow, rectangle, and text labels
+  in three colors and three widths, with undo, plus a **blur/redaction** tool
+  that pixelates a dragged region (names, emails, amounts stay private when
+  the record is pasted to an agent); the strokes bake into the PNG on Save, so
+  the annotated image is what the agent sees in the brief and the JSON.
 - **💾 Save remarks** — numbered markers pin to elements (click one to reopen
   and edit its comment), persist per page in `browser.storage.local` (survive
   reloads and restarts). Each picked element also wears a **persistent outline**,

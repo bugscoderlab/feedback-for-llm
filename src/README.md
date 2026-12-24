@@ -46,8 +46,9 @@ comments in `background.js` and `content.js`.
   tab and the content script crops the rect out of it. Shots persist per page as
   thumbnails with a note each, and travel with the record — embedded in the markdown
   brief as data-URL images and restored by the JSON Load. **Click a thumbnail to
-  annotate it**: pen, arrow, and text labels (3 colors × 3 widths, undo), baked
-  into the PNG on Save — the annotated image is what export and Load carry.
+  annotate it**: pen, arrow, rectangle, and text labels (3 colors × 3 widths,
+  undo), plus a blur/redaction tool that pixelates a dragged region — all baked
+  into the PNG on Save, so the annotated image is what export and Load carry.
   Region drags cannot cross into iframes (coordinates would have to be composed
   across origins); frames stand down for that mode.
 - **💾 Save remark** — numbered markers pin to the elements; **clicking a
