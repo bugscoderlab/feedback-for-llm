@@ -2458,7 +2458,7 @@
       // it into the chat. File references remain for those who prefer
       // attaching (names match what Save → png writes).
       L.push(`## Screenshots`, "");
-      L.push(`📋 Copy carries the first screenshot with the brief — one paste, text + image (chats that render rich paste show it inline). More shots: paste via each row's 📋, or attach the files below.`, "");
+      L.push(`Each shot is saved as a PNG in the reviewer's Downloads folder — read it from disk by the file name below (or attach it; copying the brief also refreshes the files).`, "");
       shots.forEach((s, i) => {
         L.push(
           `${i + 1}. ${s.note || "(no note)"} — ${Math.round(s.rect.width)}×${Math.round(s.rect.height)} · ${s.url}`
