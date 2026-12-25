@@ -763,6 +763,10 @@ const HARNESS_JS = `
     check("the drawer lists the screenshot with a thumbnail",
       !$("ffab-dr-shots").classList.contains("ffab-hidden") && !!document.querySelector(".ffab-shot-img"));
     check("region mode ended after the capture", !$("ffab-dr-shot").classList.contains("ffab-on"));
+    check("the annotator opens right after a capture",
+      !$("ffab-editor").classList.contains("ffab-hidden") && $("ffab-ed-canvas").width > 0);
+    document.querySelector('#ffab-editor [data-ed="cancel"]').click(); // close the auto-opened editor
+    await sleep(30);
 
     const shotNote = document.querySelector(".ffab-shot-note");
     shotNote.value = "check the overlap";
@@ -790,7 +794,8 @@ const HARNESS_JS = `
     pe("pointerup", 70, 80);
     document.querySelector('#ffab-editor [data-ed="text"]').click();
     pe("pointerdown", 15, 95);
-    pe("pointerup", 15, 95);
+    pe("pointermove", 25, 95);
+    pe("pointerup", 25, 95);
     $("ffab-ed-text").value = "look here";
     $("ffab-ed-text").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     await sleep(30);
@@ -876,7 +881,8 @@ const HARNESS_JS = `
     };
     document.querySelector('#ffab-editor [data-ed="text"]').click();
     pe3("pointerdown", 20, 60);
-    pe3("pointerup", 20, 60);
+    pe3("pointermove", 30, 60);
+    pe3("pointerup", 30, 60);
     check("the toolbar guides the text tool",
       $("ffab-ed-hint").textContent.indexOf("Drag a box") !== -1 &&
         document.activeElement === $("ffab-ed-text"),
@@ -897,7 +903,8 @@ const HARNESS_JS = `
       await sleep(100);
       document.querySelector('#ffab-editor [data-ed="text"]').click();
       pe3("pointerdown", 20, 60);
-      pe3("pointerup", 20, 60);
+      pe3("pointermove", 30, 60);
+      pe3("pointerup", 30, 60);
       $("ffab-ed-text").value = text;
       $("ffab-ed-text").dispatchEvent(new KeyboardEvent("keydown", { key: commitKey, bubbles: true }));
       await sleep(30);

@@ -820,6 +820,7 @@
     await save();
     render();
     flashButton($("ffab-dr-shot"), "✓ Screenshot saved", true);
+    openEditor(shots.length - 1); // straight into annotating the fresh capture
   }
 
   async function captureRegion(rect) {
@@ -1787,7 +1788,7 @@
     arrow: "Drag from where → to what you're pointing at",
     rect: "Drag around the area to box it",
     blur: "Drag over what to hide",
-    text: "Drag a box for the label, or just click — Enter commits",
+    text: "Drag a box for the label — Enter commits (click a label to edit it)",
   };
 
   function openEditor(i) {
@@ -1989,7 +1990,8 @@
       edTextBox = null;
       const w = Math.abs(b.to[0] - b.from[0]);
       const h = Math.abs(b.to[1] - b.from[1]);
-      // a real drag sizes the label box; a stray click keeps the auto-width flow
+      // a real drag sizes the label box; a plain click only reopens an
+      // existing label for editing — creating text requires the drag
       if (w < 8 && h < 8) placeTextInput(b.from, null);
       else placeTextInput([Math.min(b.from[0], b.to[0]), Math.min(b.from[1], b.to[1])], Math.max(60, Math.round(w)));
       edRedraw();
@@ -1998,9 +2000,10 @@
     edDrawing = null;
   }
 
-  /* Open the label input at `p` ([x,y] display coords). `width` (from a drag)
-     becomes the input's minimum width; null auto-sizes. A plain click on an
-     existing label reopens it for editing instead (Esc restores it). */
+  /* Open the label input at `p` ([x,y] display coords). `width` (from a
+     drag) fixes the input to exactly that size; null auto-sizes. A plain
+     click (width null) on an existing label reopens it for editing; on empty
+     canvas it does nothing — text is created by dragging a box. */
   function placeTextInput(p, width) {
     const inp = $("ffab-ed-text");
     const ctx = $("ffab-ed-canvas").getContext("2d");
@@ -2024,15 +2027,18 @@
       inp.style.left = `${mark.at[0]}px`;
       inp.style.top = `${Math.max(0, mark.at[1] - 16)}px`;
       inp.value = mark.text;
-    } else {
+      inp.dataset.fixedw = "";
+    } else if (width != null) {
       edTextRestore = null;
       inp.dataset.x = p[0];
       inp.dataset.y = p[1];
       inp.style.left = `${p[0]}px`;
       inp.style.top = `${Math.max(0, p[1] - 16)}px`;
       inp.value = "";
+      inp.dataset.fixedw = String(width);
+    } else {
+      return; // plain click on empty canvas — drag a box to create a label
     }
-    inp.dataset.minw = width || "";
     edAutoSize(inp);
     show(inp);
     inp.focus();
@@ -2041,8 +2047,11 @@
   }
 
   function edAutoSize(inp) {
-    const min = +inp.dataset.minw || 80;
-    inp.style.width = `${Math.max(min, 24 + inp.value.length * 8)}px`;
+    if (inp.dataset.fixedw) {
+      inp.style.width = `${inp.dataset.fixedw}px`; // dragged box: the input keeps exactly that size
+      return;
+    }
+    inp.style.width = `${Math.max(80, 24 + inp.value.length * 8)}px`;
   }
 
   function commitEdText() {
