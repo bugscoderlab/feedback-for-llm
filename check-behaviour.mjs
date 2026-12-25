@@ -1028,6 +1028,23 @@ const HARNESS_JS = `
     }
     check("the shot copy button copies the image", (window.__clipImages || 0) > clipsBefore);
 
+    // the clipboard fallback: with the async image API broken, copying falls
+    // back to selecting an <img> and execCommand("copy")
+    const realWrite = navigator.clipboard.write;
+    navigator.clipboard.write = () => Promise.reject(new Error("image types unsupported"));
+    let execCopies = 0;
+    const realExec = document.execCommand;
+    document.execCommand = (cmd) => { if (cmd === "copy") execCopies++; return true; };
+    document.querySelector('[data-act="shot-copy"]').click();
+    let fbWait = 0;
+    while (fbWait < 3000 && execCopies === 0) {
+      await sleep(100);
+      fbWait += 100;
+    }
+    navigator.clipboard.write = realWrite;
+    document.execCommand = realExec;
+    check("copying falls back to the execCommand image trick", execCopies > 0);
+
     // Paste-back: the JSON record carries the shot, and Load restores it —
     // alongside everything else already in the record.
     const carried = JSON.stringify({ ...rec(), shots: rec().shots });

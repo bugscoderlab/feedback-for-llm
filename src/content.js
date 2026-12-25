@@ -822,7 +822,7 @@
     await save();
     render();
     shotBlob(shots[shots.length - 1], (b) => b && writeImageToClipboard(b));
-    flashButton($("ffab-dr-shot"), "✓ Screenshot saved · copied", true);
+    flashButton($("ffab-dr-shot"), "✓ Screenshot saved", true);
     openEditor(shots.length - 1); // straight into annotating the fresh capture
   }
 
@@ -2196,7 +2196,12 @@
     s.marks = state.marks.map((m) => edToNatural(m, 1 / state.kx, 1 / state.ky));
     shotCache.delete(s); // the composite is stale — re-render from the pristine image
     primeShot(s);
-    shotBlob(s, (b) => b && writeImageToClipboard(b)); // paste the annotated shot straight into a chat
+    shotBlob(s, async (b) => {
+      if (!b) return;
+      const ok = await writeImageToClipboard(b);
+      const hintEl = $("ffab-ed-hint"); // honest about the clipboard outcome
+      hintEl.textContent = ok ? "💾 Saved — image on clipboard, paste it into the chat" : "💾 Saved — clipboard image blocked; use the shot's 📋 button or 📷 png";
+    });
     await save();
     render();
   }
@@ -2529,8 +2534,11 @@
   }
 
   /* Put an image on the system clipboard — a Ctrl+V in the chat then pastes
-   the actual picture (what agents can see), not a file name. Needs the
-   clipboardWrite permission (declared) and a secure context. */
+   the actual picture (what agents can see), not a file name.
+   Path 1: the async ClipboardItem API (Chrome, recent Firefox). Path 2, the
+   fallback that still works where image ClipboardItems are refused: select an
+   off-screen <img> and execCommand("copy") — the same mechanism as the
+   browser's native "Copy Image". Returns whether anything was written. */
   async function writeImageToClipboard(blob) {
     try {
       if (navigator.clipboard?.write && typeof ClipboardItem !== "undefined") {
@@ -2538,9 +2546,33 @@
         return true;
       }
     } catch {
-      /* denied or unsupported — the file download remains the fallback */
+      /* fall through to the selection trick */
     }
-    return false;
+    try {
+      const url = await new Promise((res, rej) => {
+        const r = new FileReader();
+        r.onload = () => res(r.result);
+        r.onerror = rej;
+        r.readAsDataURL(blob);
+      });
+      const img = document.createElement("img");
+      img.src = url;
+      img.style.cssText = "position:fixed;left:-10000px;top:0;";
+      document.body.appendChild(img);
+      const sel = getSelection();
+      const prev = sel && sel.rangeCount ? sel.getRangeAt(0) : null;
+      const range = document.createRange();
+      range.selectNode(img);
+      sel.removeAllRanges();
+      sel.addRange(range);
+      const ok = document.execCommand("copy");
+      sel.removeAllRanges();
+      if (prev) sel.addRange(prev);
+      img.remove();
+      return ok;
+    } catch {
+      return false;
+    }
   }
 
   /* The annotated composite of a shot as a PNG blob (pristine capture +
