@@ -523,6 +523,7 @@
     <div id="ffab-run" class="ffab-hidden"></div>
     <div id="ffab-editor" class="ffab-hidden">
       <div class="ffab-ed-bar">
+        <button class="ffab-ed-tool" data-ed="move" title="Drag a mark to reposition it">✥ Move</button>
         <button class="ffab-ed-tool ffab-on" data-ed="pen" title="Draw freehand">✏️ Pen</button>
         <button class="ffab-ed-tool" data-ed="arrow" title="Point at something">➡️ Arrow</button>
         <button class="ffab-ed-tool" data-ed="rect" title="Box an area">▭ Rect</button>
@@ -1726,6 +1727,7 @@
   let edDrawing = null; // the mark being drawn right now
   let edTextBox = null; // drag rectangle sizing a text label (text tool)
   let edTextRestore = null; // the label being edited, to put back on Escape
+  let edMoving = null; // { mark, start, snap } while the move tool drags a mark
 
   /* The composite (image + marks) rendered for thumbnails and export. Cached
      per session: marks live in the record alongside the PRISTINE capture, so
@@ -1784,6 +1786,7 @@
 
   // Per-tool one-liner so the toolbar always says what the tool expects next.
   const ED_HINTS = {
+    move: "Drag a drawn mark to reposition it",
     pen: "Drag on the image to draw",
     arrow: "Drag from where → to what you're pointing at",
     rect: "Drag around the area to box it",
@@ -1829,6 +1832,7 @@
       edDrawing = null;
       edTextBox = null;
       edTextRestore = null;
+      edMoving = null;
       edRedraw();
       $("ffab-ed-hint").textContent = ED_HINTS[edState.tool];
       show($("ffab-editor"));
@@ -1846,6 +1850,7 @@
     edDrawing = null;
     edTextBox = null;
     edTextRestore = null;
+    edMoving = null;
   }
 
   function edPos(e) {
@@ -1946,11 +1951,103 @@
       );
       ctx.restore();
     }
+    if (edMoving) {
+      // selection outline around the mark being moved
+      const b = edMarkBounds(edMoving.mark);
+      ctx.save();
+      ctx.strokeStyle = "rgba(79,70,229,0.9)";
+      ctx.lineWidth = 1;
+      ctx.setLineDash([5, 3]);
+      ctx.strokeRect(b.x - 5, b.y - 5, b.w + 10, b.h + 10);
+      ctx.restore();
+    }
+  }
+
+  /* ---- move tool: hit-test + translate ---- */
+
+  function distToSegment(p, a, b) {
+    const dx = b[0] - a[0];
+    const dy = b[1] - a[1];
+    const len2 = dx * dx + dy * dy;
+    let t = len2 ? ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / len2 : 0;
+    t = Math.max(0, Math.min(1, t));
+    return Math.hypot(p[0] - (a[0] + t * dx), p[1] - (a[1] + t * dy));
+  }
+
+  function edMarkBounds(m) {
+    if (m.tool === "pen") {
+      let x0 = Infinity,
+        y0 = Infinity,
+        x1 = -Infinity,
+        y1 = -Infinity;
+      for (const [x, y] of m.points) {
+        if (x < x0) x0 = x;
+        if (y < y0) y0 = y;
+        if (x > x1) x1 = x;
+        if (y > y1) y1 = y;
+      }
+      return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+    }
+    if (m.tool === "text") {
+      const ctx = $("ffab-ed-canvas").getContext("2d");
+      ctx.font = '600 14px -apple-system, "Segoe UI", Roboto, sans-serif';
+      return { x: m.at[0] - 4, y: m.at[1] - 14, w: ctx.measureText(m.text).width + 8, h: 22 };
+    }
+    const x = Math.min(m.from[0], m.to[0]);
+    const y = Math.min(m.from[1], m.to[1]);
+    return { x, y, w: Math.abs(m.to[0] - m.from[0]), h: Math.abs(m.to[1] - m.from[1]) };
+  }
+
+  /* Which mark owns this point — topmost (last drawn) first. Strokes and
+     arrows grab by proximity to their line; boxes/labels grab anywhere
+     inside their bounds. */
+  function edHitMark(p) {
+    for (let i = edState.marks.length - 1; i >= 0; i--) {
+      const m = edState.marks[i];
+      if (m.tool === "pen") {
+        let hit = m.points.length === 1 && Math.hypot(p[0] - m.points[0][0], p[1] - m.points[0][1]) <= 8;
+        for (let s = 0; !hit && s + 1 < m.points.length; s++) {
+          if (distToSegment(p, m.points[s], m.points[s + 1]) <= 8) hit = true;
+        }
+        if (hit) return m;
+      } else if (m.tool === "arrow") {
+        if (distToSegment(p, m.from, m.to) <= 8) return m;
+      } else {
+        const b = edMarkBounds(m);
+        if (p[0] >= b.x - 6 && p[0] <= b.x + b.w + 6 && p[1] >= b.y - 6 && p[1] <= b.y + b.h + 6) return m;
+      }
+    }
+    return null;
+  }
+
+  function edTranslate(m, src, dx, dy) {
+    const t = (pt) => [pt[0] + dx, pt[1] + dy];
+    if (m.points) m.points = src.points.map(t);
+    if (m.from) {
+      m.from = t(src.from);
+      m.to = t(src.to);
+    }
+    if (m.at) m.at = t(src.at);
   }
 
   function onEdDown(e) {
     if (editing == null || !edState) return;
     if (e.target !== $("ffab-ed-canvas")) return;
+    if (edState.tool === "move") {
+      e.preventDefault();
+      try {
+        e.target.setPointerCapture(e.pointerId);
+      } catch {
+        /* synthetic events carry no active pointer — mouse still works */
+      }
+      const hit = edHitMark(edPos(e));
+      if (hit) {
+        edState.marks.splice(edState.marks.indexOf(hit), 1);
+        edState.marks.push(hit); // a moved mark comes to the front
+        edMoving = { mark: hit, start: edPos(e), snap: JSON.parse(JSON.stringify(hit)) };
+      }
+      return;
+    }
     if (edState.tool === "text") {
       // drag a box to size the label; a plain click keeps the auto-width flow
       commitEdText(); // settle any open input first — blur ordering is unreliable
@@ -1975,16 +2072,18 @@
   }
 
   function onEdMove(e) {
-    if (!edDrawing && !edTextBox) return;
+    if (!edDrawing && !edTextBox && !edMoving) return;
     e.preventDefault();
     const p = edPos(e);
-    if (edTextBox) edTextBox.to = p;
+    if (edMoving) {
+      edTranslate(edMoving.mark, edMoving.snap, p[0] - edMoving.start[0], p[1] - edMoving.start[1]);
+    } else if (edTextBox) edTextBox.to = p;
     else if (edDrawing.tool === "pen") edDrawing.points.push(p);
     else edDrawing.to = p;
     edRedraw();
   }
 
-  function onEdUp() {
+  function onEdUp(e) {
     if (edTextBox && edState) {
       const b = edTextBox;
       edTextBox = null;
@@ -1997,7 +2096,15 @@
       edRedraw();
       return;
     }
+    if (edMoving && e && typeof e.clientX === "number") {
+      // the release point is the drag's final position — some input stacks
+      // don't fire a move at the same spot first
+      const p = edPos(e);
+      edTranslate(edMoving.mark, edMoving.snap, p[0] - edMoving.start[0], p[1] - edMoving.start[1]);
+      edRedraw();
+    }
     edDrawing = null;
+    edMoving = null;
   }
 
   /* Open the label input at `p` ([x,y] display coords). `width` (from a
@@ -2108,14 +2215,15 @@
       if (!edState) return;
       commitEdText(); // an open label must land in marks before undo/clear/save
       const act = b.dataset.ed;
-      if (act === "pen" || act === "arrow" || act === "rect" || act === "blur" || act === "text") {
+      if (act === "move" || act === "pen" || act === "arrow" || act === "rect" || act === "blur" || act === "text") {
         edState.tool = act;
         edTextBox = null;
+        edMoving = null;
         $("ffab-ed-hint").textContent = ED_HINTS[act];
         document
           .querySelectorAll("#ffab-editor [data-ed].ffab-ed-tool")
           .forEach((x) => x.classList.toggle("ffab-on", x === b));
-        edCanvas.style.cursor = "crosshair";
+        edCanvas.style.cursor = act === "move" ? "move" : "crosshair";
       } else if (act === "undo") {
         edState.marks.pop();
         edRedraw();

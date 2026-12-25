@@ -956,6 +956,26 @@ const HARNESS_JS = `
     await sleep(250);
     check("a dragged-box label saves", document.querySelector(".ffab-shot-img").src !== imgPreBox);
 
+    // move tool: reposition an existing mark by dragging it
+    const imgPreMove = document.querySelector(".ffab-shot-img").src;
+    document.querySelector(".ffab-shot-img").click();
+    await sleep(100);
+    document.querySelector('#ffab-editor [data-ed="move"]').click();
+    check("the toolbar guides the move tool", $("ffab-ed-hint").textContent.indexOf("reposition") !== -1);
+    pe3("pointerdown", 135, 95); // centre of the blurred region
+    pe3("pointermove", 120, 90);
+    pe3("pointerup", 105, 85); // delta (-30, -10)
+    document.querySelector('#ffab-editor [data-ed="save"]').click();
+    await sleep(250);
+    const blurNow = rec().shots[0].marks.find((m) => m.tool === "blur");
+    const [mfx, mfy] = toNat(70, 50); // blur from (100,60) moved by (-30,-10)
+    check("the move tool repositions a drawn mark",
+      !!blurNow && Math.abs(blurNow.from[0] - mfx) <= 2 && Math.abs(blurNow.from[1] - mfy) <= 2,
+      JSON.stringify(blurNow && blurNow.from));
+    const [ocx, ocy] = toNat(135, 95); // old centre: blur moved away, gradient back
+    check("the moved mark lands in the composite",
+      (await pxAt(document.querySelector(".ffab-shot-img").src, ocx, ocy)) !== (await pxAt(imgPreMove, ocx, ocy)));
+
     click($("ffab-dr-copy"));
     await sleep(60);
     check("the brief embeds the screenshot",
