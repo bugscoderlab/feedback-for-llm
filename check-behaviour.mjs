@@ -146,7 +146,15 @@ const HARNESS_JS = `
     configurable: true,
     value: {
       writeText: (t) => { window.__export = t; return Promise.resolve(); },
-      write: (items) => { window.__clipImages = (window.__clipImages || 0) + items.length; return Promise.resolve(); },
+      write: (items) => {
+        window.__clipImages = (window.__clipImages || 0) + items.length;
+        const t = items[0].types;
+        window.__clipTypes = Array.isArray(t) ? t : Object.keys(t || {});
+        if (Array.isArray(t) ? t.indexOf("text/plain") !== -1 : t?.["text/plain"]) {
+          items[0].getType("text/plain").then((b) => b.text()).then((t2) => { window.__export = t2; });
+        }
+        return Promise.resolve();
+      },
     },
   });
   window.alert = (m) => { window.__alerts = (window.__alerts || []).concat(m); };
@@ -724,8 +732,14 @@ const HARNESS_JS = `
     check("re-enabling the badges restores both", badgeCount() === 4 && boxCount() === 4);
 
     // 8. the brief
+    window.__export = ""; // the copy chain is async (toBlob) — wait for a FRESH export
     click($("ffab-dr-copy"));
-    await sleep(60);
+    let expWait = 0;
+    while (expWait < 4000 && !window.__export) {
+      await sleep(100);
+      expWait += 100;
+    }
+    await sleep(30); // let the report microtask flash the button
     const md = window.__export || "";
     check("export exists", !!md);
     check("copy reports on its own button, not in a dialog",
@@ -988,8 +1002,20 @@ const HARNESS_JS = `
     check("the moved mark lands in the composite",
       (await pxAt(document.querySelector(".ffab-shot-img").src, ocx, ocy)) !== (await pxAt(imgPreMove, ocx, ocy)));
 
+    window.__export = ""; // the copy chain is async (toBlob) — wait for a FRESH export
     click($("ffab-dr-copy"));
-    await sleep(60);
+    let flashWait = 0; // the flash follows the real-time toBlob chain — poll for it
+    while (flashWait < 4000 && $("ffab-dr-copy").textContent.indexOf("Copied") === -1) {
+      await sleep(50);
+      flashWait += 50;
+    }
+    check("copy button says what happened",
+      $("ffab-dr-copy").textContent.indexOf("Copied") !== -1, $("ffab-dr-copy").textContent);
+    let expWaitB = 0;
+    while (expWaitB < 4000 && !window.__export) {
+      await sleep(100);
+      expWaitB += 100;
+    }
     check("the brief references the screenshot files (attachable PNGs, no base64)",
       window.__export.indexOf("## Screenshots") !== -1 &&
         window.__export.indexOf("feedback-page-shot-1.png") !== -1 &&
@@ -1002,6 +1028,10 @@ const HARNESS_JS = `
     check("copying the brief also saves the screenshot files for attaching",
       window.__downloads.indexOf("feedback-page-shot-1.png") !== -1,
       JSON.stringify(window.__downloads));
+    check("copying carries text and image together",
+      (window.__clipTypes || []).indexOf("text/plain") !== -1 &&
+        (window.__clipTypes || []).indexOf("image/png") !== -1,
+      JSON.stringify(window.__clipTypes));
     await sleep(1700);
 
     // Save → 📷 png writes each shot as a real file the agent can view

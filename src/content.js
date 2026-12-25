@@ -2458,7 +2458,7 @@
       // it into the chat. File references remain for those who prefer
       // attaching (names match what Save → png writes).
       L.push(`## Screenshots`, "");
-      L.push(`Each screenshot is copied to your clipboard when saved — paste it into the chat (or attach the files below).`, "");
+      L.push(`📋 Copy carries the first screenshot with the brief — one paste, text + image (chats that render rich paste show it inline). More shots: paste via each row's 📋, or attach the files below.`, "");
       shots.forEach((s, i) => {
         L.push(
           `${i + 1}. ${s.note || "(no note)"} — ${Math.round(s.rect.width)}×${Math.round(s.rect.height)} · ${s.url}`
@@ -2481,13 +2481,41 @@
     const report = (ok) =>
       flashButton(
         $("ffab-dr-copy"),
-        ok ? (shots.length ? `✓ Copied + ${shots.length} image${shots.length === 1 ? "" : "s"}` : "✓ Copied") : "⚠ Copy failed",
+        ok ? (shots.length ? "✓ Copied + image" : "✓ Copied") : "⚠ Copy failed",
         ok
       );
-    if (navigator.clipboard?.writeText) {
-      navigator.clipboard.writeText(t).then(() => report(true), () => report(legacyCopy(t)));
+    const copyText = () =>
+      navigator.clipboard?.writeText
+        ? navigator.clipboard.writeText(t).then(() => report(true), () => report(legacyCopy(t)))
+        : report(legacyCopy(t));
+    const first = shots[0];
+    if (first && navigator.clipboard?.write && typeof ClipboardItem !== "undefined") {
+      // One clipboard item carrying the brief AND the first screenshot, so a
+      // single paste can deliver text + image together: text/plain for plain
+      // editors, text/html with the image inline for rich ones, image/png for
+      // chats that prefer the picture. Types a browser refuses fail the whole
+      // write — degrade html+text, then text only.
+      const html =
+        `<meta charset="utf-8"><div style="font:13px/1.5 monospace;white-space:pre-wrap">` +
+        escapeHtml(t).replace(/\n/g, "<br>") +
+        `</div><p><img src="${shotUrl(first)}"></p>`;
+      shotBlob(first, (png) => {
+        if (!png) return copyText();
+        const tryWrite = (types) => navigator.clipboard.write([new ClipboardItem(types)]);
+        tryWrite({
+          "text/plain": new Blob([t], { type: "text/plain" }),
+          "text/html": new Blob([html], { type: "text/html" }),
+          "image/png": png,
+        })
+          .then(() => report(true), () =>
+            tryWrite({
+              "text/plain": new Blob([t], { type: "text/plain" }),
+              "text/html": new Blob([html], { type: "text/html" }),
+            }).then(() => report(true), () => copyText())
+          );
+      });
     } else {
-      report(legacyCopy(t));
+      copyText();
     }
     // The brief only REFERENCES screenshot files — put them in Downloads in
     // the same motion, so pasting the brief into a chat is always followed by
