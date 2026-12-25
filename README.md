@@ -67,10 +67,12 @@ unsigned zip — load it unpacked, or upload it to the Chrome Web Store.
   locate or drop individual steps, and accept a raw CSS selector from Firefox Inspect.
 - **📋 Copy / ⬇ Save / 📂 Load** — Copy puts the markdown brief on the
   clipboard. **Save** swaps in place for a choice: **📝 md** (the brief) or
-  **🧾 json** (the full record — remarks, steps, review, basket, screenshots). **Load**
-  opens a paste box, so a review can travel through chat or email and be
-  pasted straight back with no file picker; loading over existing content says
-  so in the box before you confirm. Outcomes confirm on the button itself
+  **🧾 json** (the full record — remarks, steps, review, basket, screenshots), or
+  **📷 png** (each screenshot as a real annotated file — attach them to the chat
+  so the agent can view them; the brief references the exact file names).
+  **Load** opens a paste box, so a review can travel through chat or email and
+  be pasted straight back with no file picker; loading over existing content
+  says so in the box before you confirm. Outcomes confirm on the button itself
   rather than in a dialog.
 - **Toolbar button** drops the on-page **📝 Feedback *n* pill** (and shows an
   open-remark badge count); the drawer opens only from that pill, and the toolbar
