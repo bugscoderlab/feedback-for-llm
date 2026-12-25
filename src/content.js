@@ -2458,12 +2458,12 @@
       // it into the chat. File references remain for those who prefer
       // attaching (names match what Save → png writes).
       L.push(`## Screenshots`, "");
-      L.push(`Each shot is saved as a PNG in the reviewer's Downloads folder — read it from disk by the file name below (or attach it; copying the brief also refreshes the files).`, "");
+      L.push(`Each shot is saved as a PNG in the reviewer's Downloads folder — read it from disk by the file name (or attach it; copying the brief also refreshes the files).`, "");
       shots.forEach((s, i) => {
         L.push(
           `${i + 1}. ${s.note || "(no note)"} — ${Math.round(s.rect.width)}×${Math.round(s.rect.height)} · ${s.url}`
         );
-        L.push(`   File: \`${shotFileName(i)}\``);
+        L.push(`   File: \`${shotFileName(i)}\` (in the reviewer's ~/Downloads folder)`);
       });
       L.push("");
     }
