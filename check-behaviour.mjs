@@ -148,6 +148,9 @@ const HARNESS_JS = `
   });
   window.alert = (m) => { window.__alerts = (window.__alerts || []).concat(m); };
   window.confirm = (m) => { window.__confirms = (window.__confirms || []).concat(m); return true; };
+  // Record file downloads instead of letting the anchor navigate.
+  window.__downloads = [];
+  HTMLAnchorElement.prototype.click = function () { window.__downloads.push(this.download || this.href); };
 </script>
 <script src="content.js"></script>
 <script>
@@ -978,10 +981,25 @@ const HARNESS_JS = `
 
     click($("ffab-dr-copy"));
     await sleep(60);
-    check("the brief embeds the screenshot",
+    check("the brief references the screenshot files (attachable PNGs, no base64)",
       window.__export.indexOf("## Screenshots") !== -1 &&
-        window.__export.indexOf("![region 1](data:image/png;base64,") !== -1);
+        window.__export.indexOf("feedback-page-shot-1.png") !== -1 &&
+        window.__export.indexOf("data:image/png;base64,") === -1);
     await sleep(1700);
+
+    // Save → 📷 png writes each shot as a real file the agent can view
+    click($("ffab-dr-save"));
+    await sleep(30);
+    check("save offers the png option", !!$("ffab-dr-fmt-png"));
+    click($("ffab-dr-fmt-png"));
+    let waited = 0;
+    while (waited < 3000 && window.__downloads.length === 0) {
+      await sleep(100); // toBlob encodes off the virtual clock — poll for it
+      waited += 100;
+    }
+    check("saving images downloads each shot as a PNG file",
+      window.__downloads.indexOf("feedback-page-shot-1.png") !== -1,
+      JSON.stringify(window.__downloads));
 
     // Paste-back: the JSON record carries the shot, and Load restores it —
     // alongside everything else already in the record.

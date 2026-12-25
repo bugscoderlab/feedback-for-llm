@@ -484,6 +484,7 @@
         <span id="ffab-dr-fmt" class="ffab-hidden">
           <button class="ffab-btn ffab-fmt" id="ffab-dr-fmt-md" title="Markdown brief for the LLM">📝 md</button>
           <button class="ffab-btn ffab-fmt" id="ffab-dr-fmt-json" title="Full record — loadable again later">🧾 json</button>
+          <button class="ffab-btn ffab-fmt" id="ffab-dr-fmt-png" title="Each screenshot as a PNG file — attach them to the chat">📷 png</button>
         </span>
         <button class="ffab-btn ffab-ghost" id="ffab-dr-load">📂 Load</button>
         <button class="ffab-btn ffab-ghost ffab-hidden" id="ffab-dr-clear">🗑 Clear all</button>
@@ -2437,15 +2438,18 @@
       L.push("");
     }
     if (shots.length) {
-      // Embedded as data URLs so the image travels with the brief wherever the
-      // markdown is pasted — an LLM agent reads it inline, no attachments.
+      // File references, not base64: an agent can view attached PNG files,
+      // but can't decode a giant data URL inside markdown. The names match
+      // what the drawer's "png" save option writes.
       L.push(`## Screenshots`, "");
+      L.push(`Attach the PNG files (saved via the drawer's Save → 📷 png) — the names match.`, "");
       shots.forEach((s, i) => {
         L.push(
           `${i + 1}. ${s.note || "(no note)"} — ${Math.round(s.rect.width)}×${Math.round(s.rect.height)} · ${s.url}`
         );
-        L.push("", `![region ${i + 1}](${shotUrl(s)})`, "");
+        L.push(`   File: \`${shotFileName(i)}\``);
       });
+      L.push("");
     }
     L.push(
       "---",
@@ -2495,6 +2499,41 @@
     a.download = `feedback-${location.hostname}-${new Date().toISOString().slice(0, 10)}.md`;
     a.click();
     URL.revokeObjectURL(a.href);
+  }
+
+  /* Screenshot file names are shared between the brief's references and the
+     png save option, so the names a reviewer attaches match what the agent
+     reads — no date, so a brief copied today matches files saved tomorrow. */
+  function shotFileName(i) {
+    return `feedback-${location.hostname || "page"}-shot-${i + 1}.png`;
+  }
+
+  /* Every shot as a real PNG file (annotated composite), ready to attach to
+     a chat — the one way an agent can actually SEE the screenshot. */
+  function downloadShotFiles() {
+    shots.forEach((s, i) => {
+      const img = new Image();
+      img.onload = () => {
+        const c = document.createElement("canvas");
+        c.width = img.naturalWidth;
+        c.height = img.naturalHeight;
+        const ctx = c.getContext("2d");
+        ctx.drawImage(img, 0, 0);
+        for (const m of s.marks || []) edDrawMark(ctx, m, 1, 1, img);
+        c.toBlob((blob) => {
+          if (!blob) return;
+          const a = document.createElement("a");
+          a.href = URL.createObjectURL(blob);
+          a.download = shotFileName(i);
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+        }, "image/png");
+      };
+      img.src = s.image;
+    });
+    flashButton($("ffab-dr-save"), `✓ Saved ${shots.length} image${shots.length === 1 ? "" : "s"}`, true);
   }
 
   $("ffab-dr-copy").addEventListener("click", copyFeedback);
@@ -2591,6 +2630,11 @@
     a.download = `feedback-${location.hostname || "page"}-${new Date().toISOString().slice(0, 10)}.json`;
     a.click();
     URL.revokeObjectURL(a.href);
+  });
+
+  $("ffab-dr-fmt-png").addEventListener("click", () => {
+    closeFmt();
+    if (shots.length) downloadShotFiles();
   });
 
   $("ffab-dr-load").addEventListener("click", () => {
