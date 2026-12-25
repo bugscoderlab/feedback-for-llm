@@ -144,7 +144,10 @@ const HARNESS_JS = `
   window.__store = () => store;
   Object.defineProperty(navigator, "clipboard", {
     configurable: true,
-    value: { writeText: (t) => { window.__export = t; return Promise.resolve(); } },
+    value: {
+      writeText: (t) => { window.__export = t; return Promise.resolve(); },
+      write: (items) => { window.__clipImages = (window.__clipImages || 0) + items.length; return Promise.resolve(); },
+    },
   });
   window.alert = (m) => { window.__alerts = (window.__alerts || []).concat(m); };
   window.confirm = (m) => { window.__confirms = (window.__confirms || []).concat(m); return true; };
@@ -768,6 +771,12 @@ const HARNESS_JS = `
     check("region mode ended after the capture", !$("ffab-dr-shot").classList.contains("ffab-on"));
     check("the annotator opens right after a capture",
       !$("ffab-editor").classList.contains("ffab-hidden") && $("ffab-ed-canvas").width > 0);
+    let clipWait = 0;
+    while (clipWait < 3000 && !(window.__clipImages >= 1)) {
+      await sleep(100); // the clipboard write runs off the virtual clock
+      clipWait += 100;
+    }
+    check("the capture puts the image on the clipboard", (window.__clipImages || 0) >= 1);
     document.querySelector('#ffab-editor [data-ed="cancel"]').click(); // close the auto-opened editor
     await sleep(30);
 
@@ -1008,6 +1017,16 @@ const HARNESS_JS = `
     check("saving images downloads each shot as a PNG file",
       window.__downloads.indexOf("feedback-page-shot-1.png") !== -1,
       JSON.stringify(window.__downloads));
+
+    // the per-shot copy button puts the (annotated) image on the clipboard
+    const clipsBefore = window.__clipImages || 0;
+    document.querySelector('[data-act="shot-copy"]').click();
+    let clipWait2 = 0;
+    while (clipWait2 < 3000 && (window.__clipImages || 0) <= clipsBefore) {
+      await sleep(100);
+      clipWait2 += 100;
+    }
+    check("the shot copy button copies the image", (window.__clipImages || 0) > clipsBefore);
 
     // Paste-back: the JSON record carries the shot, and Load restores it —
     // alongside everything else already in the record.

@@ -41,11 +41,11 @@ unsigned zip — load it unpacked, or upload it to the Chrome Web Store.
   tab is captured (by the background — content scripts cannot read pixels) and the
   rectangle cropped out of it at devicePixelRatio sharpness. The shot lands in the
   drawer as a thumbnail (click to enlarge) with its own note field, persists per
-  page, and travels with the record: the markdown brief names each shot's PNG
-  file, **Save → 📷 png** writes them (annotations included), and **Load**
-  (paste JSON) restores everything. Pasting the brief plus the attached PNGs
-  into your LLM agent is the workflow that lets it actually SEE the screenshots
-  — agents can't decode base64 embedded in markdown.
+  page, and travels with the record: **the image lands on your clipboard when a
+  shot is saved** (capture, editor Save, or the per-shot 📋 button) — paste it
+  straight into the chat and the agent sees it. **Save → 📷 png** also writes
+  the annotated files for attaching, and **Load** (paste JSON) restores
+  everything.
   **Click a thumbnail to draw on it** — pen, arrow, rectangle, and text labels
   in three colors and three widths, with undo, plus a **blur/redaction** tool
   that pixelates a dragged region (names, emails, amounts stay private when

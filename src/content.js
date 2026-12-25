@@ -821,7 +821,8 @@
     shots.push({ id: seq++, at: new Date().toISOString(), rect, url: location.href, note: "", image });
     await save();
     render();
-    flashButton($("ffab-dr-shot"), "✓ Screenshot saved", true);
+    shotBlob(shots[shots.length - 1], (b) => b && writeImageToClipboard(b));
+    flashButton($("ffab-dr-shot"), "✓ Screenshot saved · copied", true);
     openEditor(shots.length - 1); // straight into annotating the fresh capture
   }
 
@@ -1690,6 +1691,7 @@
           <span class="ffab-shot-meta">${Math.round(s.rect.width)}×${Math.round(s.rect.height)} · ${escapeHtml(s.url)}</span>
           <input class="ffab-shot-note" data-i="${i}" placeholder="What should the agent notice here?" value="${escapeHtml(s.note)}">
         </div>
+        <button class="ffab-bk-x" data-act="shot-copy" data-i="${i}" title="Copy the image — paste it into a chat">📋</button>
         <button class="ffab-bk-x" data-act="shot-del" data-i="${i}" title="Delete screenshot">✕</button>
       </div>`
         )
@@ -1697,6 +1699,14 @@
 
     box.querySelectorAll("button").forEach((b) =>
       b.addEventListener("click", async () => {
+        if (b.dataset.act === "shot-copy") {
+          const i = +b.dataset.i;
+          shotBlob(shots[i], (bl) => {
+            if (!bl) return;
+            writeImageToClipboard(bl).then((ok) => flashButton(b, ok ? "✓ Copied" : "⚠ Failed", ok));
+          });
+          return; // nothing about the record changed
+        }
         if (b.dataset.act === "shot-del") shots.splice(+b.dataset.i, 1);
         else if (b.dataset.act === "shots-clear") shots = [];
         await save();
@@ -2186,6 +2196,7 @@
     s.marks = state.marks.map((m) => edToNatural(m, 1 / state.kx, 1 / state.ky));
     shotCache.delete(s); // the composite is stale — re-render from the pristine image
     primeShot(s);
+    shotBlob(s, (b) => b && writeImageToClipboard(b)); // paste the annotated shot straight into a chat
     await save();
     render();
   }
@@ -2438,11 +2449,11 @@
       L.push("");
     }
     if (shots.length) {
-      // File references, not base64: an agent can view attached PNG files,
-      // but can't decode a giant data URL inside markdown. The names match
-      // what the drawer's "png" save option writes.
+      // The image itself lands on the clipboard when a shot is saved — paste
+      // it into the chat. File references remain for those who prefer
+      // attaching (names match what Save → png writes).
       L.push(`## Screenshots`, "");
-      L.push(`Attach the PNG files (saved via the drawer's Save → 📷 png) — the names match.`, "");
+      L.push(`Each screenshot is copied to your clipboard when saved — paste it into the chat (or attach the files below).`, "");
       shots.forEach((s, i) => {
         L.push(
           `${i + 1}. ${s.note || "(no note)"} — ${Math.round(s.rect.width)}×${Math.round(s.rect.height)} · ${s.url}`
@@ -2515,6 +2526,37 @@
      reads — no date, so a brief copied today matches files saved tomorrow. */
   function shotFileName(i) {
     return `feedback-${location.hostname || "page"}-shot-${i + 1}.png`;
+  }
+
+  /* Put an image on the system clipboard — a Ctrl+V in the chat then pastes
+   the actual picture (what agents can see), not a file name. Needs the
+   clipboardWrite permission (declared) and a secure context. */
+  async function writeImageToClipboard(blob) {
+    try {
+      if (navigator.clipboard?.write && typeof ClipboardItem !== "undefined") {
+        await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+        return true;
+      }
+    } catch {
+      /* denied or unsupported — the file download remains the fallback */
+    }
+    return false;
+  }
+
+  /* The annotated composite of a shot as a PNG blob (pristine capture +
+     marks), for the clipboard and the png files. */
+  function shotBlob(s, done) {
+    const img = new Image();
+    img.onload = () => {
+      const c = document.createElement("canvas");
+      c.width = img.naturalWidth;
+      c.height = img.naturalHeight;
+      const ctx = c.getContext("2d");
+      ctx.drawImage(img, 0, 0);
+      for (const m of s.marks || []) edDrawMark(ctx, m, 1, 1, img);
+      c.toBlob((b) => done(b), "image/png");
+    };
+    img.src = s.image;
   }
 
   /* Every shot as a real PNG file (annotated composite), ready to attach to
