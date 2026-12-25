@@ -66,7 +66,10 @@ unsigned zip — load it unpacked, or upload it to the Chrome Web Store.
 - **Drawer** — locate / resolve / reopen / delete remarks, unmark basketed elements,
   locate or drop individual steps, and accept a raw CSS selector from Firefox Inspect.
 - **📋 Copy / ⬇ Save / 📂 Load** — Copy puts the markdown brief on the
-  clipboard. **Save** swaps in place for a choice: **📝 md** (the brief) or
+  clipboard and, when there are screenshots, **also downloads their PNG files**
+  — so pasting the brief into a chat is always followed by attachable files
+  (the button reads "✓ Copied + N images"). **Save** swaps in place for a
+  choice: **📝 md** (the brief) or
   **🧾 json** (the full record — remarks, steps, review, basket, screenshots), or
   **📷 png** (each screenshot as a real annotated file — attach them to the chat
   so the agent can view them; the brief references the exact file names).

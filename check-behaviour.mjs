@@ -985,6 +985,14 @@ const HARNESS_JS = `
       window.__export.indexOf("## Screenshots") !== -1 &&
         window.__export.indexOf("feedback-page-shot-1.png") !== -1 &&
         window.__export.indexOf("data:image/png;base64,") === -1);
+    let dlWait = 0;
+    while (dlWait < 3000 && window.__downloads.length === 0) {
+      await sleep(100); // toBlob encodes off the virtual clock — poll for it
+      dlWait += 100;
+    }
+    check("copying the brief also saves the screenshot files for attaching",
+      window.__downloads.indexOf("feedback-page-shot-1.png") !== -1,
+      JSON.stringify(window.__downloads));
     await sleep(1700);
 
     // Save → 📷 png writes each shot as a real file the agent can view

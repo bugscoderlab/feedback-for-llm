@@ -2462,12 +2462,21 @@
     const t = feedbackText();
     // No dialog: the button that was clicked reports the result itself, so the
     // page never gets a modal to dismiss and the reviewer keeps clicking.
-    const report = (ok) => flashButton($("ffab-dr-copy"), ok ? "✓ Copied" : "⚠ Copy failed", ok);
+    const report = (ok) =>
+      flashButton(
+        $("ffab-dr-copy"),
+        ok ? (shots.length ? `✓ Copied + ${shots.length} image${shots.length === 1 ? "" : "s"}` : "✓ Copied") : "⚠ Copy failed",
+        ok
+      );
     if (navigator.clipboard?.writeText) {
       navigator.clipboard.writeText(t).then(() => report(true), () => report(legacyCopy(t)));
     } else {
       report(legacyCopy(t));
     }
+    // The brief only REFERENCES screenshot files — put them in Downloads in
+    // the same motion, so pasting the brief into a chat is always followed by
+    // attachable files instead of a forgotten second step.
+    if (shots.length) downloadShotFiles(null);
   }
 
   /** Say what just happened on the button that caused it, then put its label back. */
@@ -2509,8 +2518,9 @@
   }
 
   /* Every shot as a real PNG file (annotated composite), ready to attach to
-     a chat — the one way an agent can actually SEE the screenshot. */
-  function downloadShotFiles() {
+     a chat — the one way an agent can actually SEE the screenshot.
+     `reportBtn` (optional) flashes the outcome on a drawer button. */
+  function downloadShotFiles(reportBtn) {
     shots.forEach((s, i) => {
       const img = new Image();
       img.onload = () => {
@@ -2533,7 +2543,7 @@
       };
       img.src = s.image;
     });
-    flashButton($("ffab-dr-save"), `✓ Saved ${shots.length} image${shots.length === 1 ? "" : "s"}`, true);
+    if (reportBtn) flashButton(reportBtn, `✓ Saved ${shots.length} image${shots.length === 1 ? "" : "s"}`, true);
   }
 
   $("ffab-dr-copy").addEventListener("click", copyFeedback);
@@ -2634,7 +2644,7 @@
 
   $("ffab-dr-fmt-png").addEventListener("click", () => {
     closeFmt();
-    if (shots.length) downloadShotFiles();
+    if (shots.length) downloadShotFiles($("ffab-dr-save"));
   });
 
   $("ffab-dr-load").addEventListener("click", () => {
