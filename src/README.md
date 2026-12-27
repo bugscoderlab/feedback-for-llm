@@ -84,9 +84,9 @@ comments in `background.js` and `content.js`.
 
   ## Steps to reproduce
 
-  1. button "Add user" — `#add-user`
-  2. input "Email" — `.modal form > input:nth-of-type(2)`
-  3. button "Save" — `.modal footer > button`
+  1. button "Add user" — `#add-user` — `<button id="add-user">Add user</button>`
+  2. input "Email" — `.modal form > input:nth-of-type(2)` — `<input placeholder="Email">`
+  3. button "Save" — `.modal footer > button` — `<button class="btn primary">Save</button>`
 
   Review:
   <what you did, what you expected, what happened>
@@ -94,11 +94,16 @@ comments in `background.js` and `content.js`.
   ## 1. [OPEN] button "Approve all pending"
   - Where: … · localhost:3000/
   - Selector: `.q-item:nth-of-type(4) > button`
+  - Element: `<button class="btn ghost" type="button">approve</button>`
+  - Path: `main.queue > section.pending > div.q-item:nth-of-type(4) > button.btn.ghost`
   - Currently shows: "approve"
   Requested change:
   make it a primary button
   ```
 
+  Each remark, step, and basketed element also carries the element fingerprint
+  (`- Element:` — a compact serialization of the picked node) and its `- Path:` crumb,
+  so siblings sharing a class cannot be mistaken for one another.
   Steps first, so the agent follows the journey before the requests; then act on OPEN
   remarks (RESOLVED ones are done). When elements were basketed, a
   `## Remove these elements` block of selectors follows the remarks. Copy says so on

@@ -1204,6 +1204,64 @@
     return parts.join(" > ");
   }
 
+  /* A compact, honest serialization of the picked element — the
+   * disambiguator when several siblings share a class: the agent sees WHICH
+   * button, not just that it was a button. Attributes are allow-listed
+   * (id, class, name, data-*, aria-*, …) and truncated, inner text is
+   * collapsed and capped — a fingerprint, not a dump. */
+  const HTML_ATTRS = /^(id|class|name|type|role|value|placeholder|title|for|href|src|alt|data-|aria-)/i;
+  const VOID_TAGS = /^(area|base|br|col|embed|hr|img|input|link|meta|source|track|wbr)$/i;
+  function elHtml(el, maxLen = 320) {
+    try {
+      const tag = el.tagName.toLowerCase();
+      const attrs = [];
+      for (const a of el.attributes) {
+        if (!HTML_ATTRS.test(a.name)) continue;
+        let v = a.value.replace(/\s+/g, " ").trim();
+        if (a.name.length + v.length > 64) v = v.slice(0, 60) + "…";
+        attrs.push(`${a.name}="${v.replace(/"/g, "'")}"`);
+      }
+      const open = `<${tag}${attrs.length ? " " + attrs.join(" ") : ""}>`;
+      if (VOID_TAGS.test(tag)) return open; // voids take no text, no close tag
+      const text = (el.textContent || "").trim().replace(/\s+/g, " ");
+      const t = text.length > 90 ? text.slice(0, 87) + "…" : text;
+      const s = `${open}${t}</${tag}>`;
+      return s.length > maxLen ? s.slice(0, maxLen - 1) + "…" : s;
+    } catch {
+      return "";
+    }
+  }
+
+  /* The element's position in the page: up to three ancestor levels plus the
+   * element itself, each a compact selector. buildSelector stops at the
+   * element's own id/class; the crumb always carries the surrounding
+   * context, so two similar components are told apart by WHERE they sit. */
+  function elCrumb(el, levels = 3) {
+    try {
+      const parts = [];
+      let cur = el;
+      while (cur && cur !== document.body && parts.length < levels) {
+        let seg = cur.tagName.toLowerCase();
+        if (cur.id) {
+          seg += "#" + CSS.escape(cur.id);
+        } else {
+          const cls = [...cur.classList].filter((c) => !c.startsWith("ffab-"));
+          if (cls.length) {
+            seg += "." + cls.slice(0, 2).map((c) => CSS.escape(c)).join(".");
+          } else if (cur.parentElement) {
+            const sibs = [...cur.parentElement.children].filter((x) => x.tagName === cur.tagName);
+            if (sibs.length > 1) seg += `:nth-of-type(${Math.max(1, sibs.indexOf(cur) + 1)})`;
+          }
+        }
+        parts.unshift(seg);
+        cur = cur.parentElement;
+      }
+      return parts.join(" > ");
+    } catch {
+      return "";
+    }
+  }
+
   /* React/Next.js detection. Component names come from the fiber walk in the
      page world (see REACT_PROBE_SRC above — Xray vision hides the fiber from
      this world); dev builds carry the source file, production minifies names
@@ -1302,6 +1360,8 @@
     const rect = fixed
       ? { left: r0.left, top: r0.top, width: r0.width, height: r0.height }
       : { left: r0.left + scrollX, top: r0.top + scrollY, width: r0.width, height: r0.height };
+    const html = elHtml(el); // beside the rect: the live DOM, pre-await
+    const path = elCrumb(el);
     const docCtx = `${document.title || "(untitled)"} · ${location.host}${location.pathname}`;
     let label = el.tagName.toLowerCase();
     let content = "";
@@ -1351,7 +1411,7 @@
         content = text.slice(0, 120);
       }
     }
-    return { page: pageKey, docCtx, label, content: (content || "").slice(0, 140), rect, ...(fixed ? { pin: "fixed" } : {}), ...(await reactInfo(el)) };
+    return { page: pageKey, docCtx, label, content: (content || "").slice(0, 140), rect, html, path, ...(fixed ? { pin: "fixed" } : {}), ...(await reactInfo(el)) };
   }
 
   /** True when the element or an ancestor is position:fixed — such elements
@@ -1671,6 +1731,7 @@
           <span class="ffab-badge ${a.status === "resolved" ? "ffab-b-ok" : "ffab-b-review"}">${a.status}</span>
         </div>
         <div class="ffab-ann-sel">${escapeHtml(a.selector)}</div>
+        ${a.html ? `<div class="ffab-ann-quote">${escapeHtml(a.html)}</div>` : ""}
         ${cl ? `<div class="ffab-ann-quote">${escapeHtml(cl)}</div>` : ""}
         <div class="ffab-ann-quote">${escapeHtml(a.docCtx)}${a.content ? ` · shows “${escapeHtml(a.content.slice(0, 60))}”` : ""}</div>
         <div class="ffab-ann-note">${escapeHtml(a.note)}</div>
@@ -2566,7 +2627,9 @@
     if (steps.length) {
       L.push(`## Steps to reproduce`, "");
       steps.forEach((s, i) =>
-        L.push(`${i + 1}. ${s.label} — \`${s.selector}\`${s.component ? ` — ⚛ \`${s.component}\`${s.source ? ` (${s.source})` : ""}` : ""}`));
+        L.push(
+          `${i + 1}. ${s.label} — \`${s.selector}\`${s.component ? ` — ⚛ \`${s.component}\`${s.source ? ` (${s.source})` : ""}` : ""}${s.html ? ` — \`${s.html}\`` : ""}`
+        ));
       L.push("");
       if (review.trim()) L.push("Review:", review.trim(), "");
     }
@@ -2575,6 +2638,11 @@
       L.push(`## ${a.num}. [${a.status.toUpperCase()}] ${a.label}`);
       L.push(`- Where: ${a.docCtx}`);
       L.push(`- Selector: \`${a.selector}\``);
+      // The element fingerprint and its place in the page — together they
+      // disambiguate siblings that share a class, which the bare selector
+      // and label cannot.
+      if (a.html) L.push(`- Element: \`${a.html}\``);
+      if (a.path) L.push(`- Path: \`${a.path}\``);
       if (a.component) L.push(`- Component: \`${a.component}\`${a.source ? ` — ${a.source}` : ""}`);
       else if (a.source) L.push(`- Source: \`${a.source}\``);
       if (a.content) L.push(`- Currently shows: "${a.content}"`);
@@ -2583,7 +2651,7 @@
     if (basket.length) {
       L.push(`## Remove these elements`, "");
       basket.forEach((b) => {
-        L.push(`- \`${b.selector}\`${b.label ? ` — ${b.label}` : ""}`);
+        L.push(`- \`${b.selector}\`${b.label ? ` — ${b.label}` : ""}${b.html ? ` — \`${b.html}\`` : ""}`);
       });
       L.push("");
     }

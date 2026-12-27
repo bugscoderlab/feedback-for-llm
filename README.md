@@ -68,6 +68,12 @@ unsigned zip — load it unpacked, or upload it to the Chrome Web Store.
   persist across pages.
 - **Drawer** — locate / resolve / reopen / delete remarks, unmark basketed elements,
   locate or drop individual steps, and accept a raw CSS selector from Firefox Inspect.
+- **Unambiguous picks** — every remark, step, and basketed element records the
+  element's **fingerprint** (a compact serialization: `<button class="btn ghost"
+  type="button">approve</button>`) and its **path crumb** (up to three ancestor
+  levels, `main.queue > section.pending > div.q-item:nth-of-type(4) > button.btn.ghost`),
+  both in the drawer and in the exported brief — so when siblings share a class,
+  the agent knows exactly which one you meant.
 - **📋 Copy / ⬇ Save / 📂 Load** — Copy puts the markdown brief on the
   clipboard and, when there are screenshots, **also downloads their PNG files**
   — so pasting the brief into a chat is always followed by attachable files

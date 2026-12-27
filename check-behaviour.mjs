@@ -216,6 +216,10 @@ const HARNESS_JS = `
     check("step 1 carries a selector and a label",
       rec().steps[0].selector === "#add-user" && rec().steps[0].label === "button \\u201cAdd user\\u201d",
       JSON.stringify(rec().steps[0]));
+    check("a step carries the element fingerprint and its page position",
+      rec().steps[0].html.indexOf("<button") === 0 && rec().steps[0].html.indexOf("Add user") !== -1 &&
+        rec().steps[0].path.split(" > ").length >= 2,
+      JSON.stringify({ html: rec().steps[0].html, path: rec().steps[0].path }));
     check("picker stays armed after a pick", document.body.classList.contains("ffab-stepping"));
     click($("email"));
     await sleep(30);
@@ -260,6 +264,10 @@ const HARNESS_JS = `
     click($("ffab-ap-save"));
     await sleep(30);
     check("remark is saved", rec().annotations.length === 1);
+    check("a remark carries the element fingerprint and its page position",
+      rec().annotations[0].html.indexOf("<button") === 0 && rec().annotations[0].html.indexOf("Save") !== -1 &&
+        rec().annotations[0].path.split(" > ").length >= 2,
+      JSON.stringify({ html: rec().annotations[0].html, path: rec().annotations[0].path }));
     check("review box is untouched by a remark", $("ffab-dr-review-note").value === REVIEW);
 
     // 7b. a dropdown: the press is swallowed so the menu cannot open, and the
@@ -762,6 +770,8 @@ const HARNESS_JS = `
     check("the brief names the component and source file",
       md.indexOf("Component: \\\`PricingCard\\\`") !== -1 &&
         md.indexOf("src/components/PricingCard.tsx:42") !== -1);
+    check("the brief fingerprints each element so similar components are unambiguous",
+      md.indexOf("- Element: \\\`<button") !== -1 && md.indexOf("- Path: \\\`") !== -1);
 
     // 8b. Region screenshots: arm the mode, drag a rectangle, and the stubbed
     //     background capture is cropped into the record; the note, the brief,
