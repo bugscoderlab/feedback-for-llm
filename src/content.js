@@ -2,8 +2,9 @@
  *
  * A port of the annotation/feedback mode from docs/brief/prototype.html
  * (📝 Feedback for LLM): pick any element on the page, write what you want
- * changed, and export a markdown brief. Annotations persist per page in
- * browser.storage.local, so they survive reloads and browser restarts.
+ * changed, and export a markdown brief. Annotations persist per site (all
+ * pages of one origin share a record) in browser.storage.local, so they
+ * survive reloads, navigation within the site, and browser restarts.
  */
 (() => {
   // Firefox exposes the promise-based `browser` namespace; Chrome only `chrome`
@@ -248,6 +249,20 @@
     }
   }
 
+  // Remarks are scoped to one SITE — every page under the same origin shares
+  // a single record, so a review collected across the pages of one app
+  // travels with the reviewer and exports as one brief. Each entry still
+  // carries the `page` it was picked on; the on-page indicators (badges and
+  // outlines) paint only for entries picked on THIS page, where the recorded
+  // selector is trustworthy. On any other page of the site the remark stays
+  // in the drawer (its context line names the page) but draws no box.
+  // Declared before the subframe relay: a relayed pick describes its element
+  // with describeElement, which stamps `page` — the consts must be
+  // initialized before the relay can run (TDZ otherwise).
+  const siteKey = location.origin;
+  const pageKey = `${location.origin}${location.pathname.replace(/\/+$/, "")}`;
+  const storageKey = `ffab:${siteKey}`;
+
   // In a subframe there is no pill or drawer to drive — the UI lives in the
   // top frame. The subframe instance is a thin relay: highlight locally,
   // swallow the press while armed, and forward the pick upward.
@@ -340,10 +355,6 @@
 
   /* ---------------- storage ---------------- */
 
-  // remarks are scoped to one page (query params ignored — they rarely
-  // change the layout, and it keeps one UI review per screen)
-  const pageKey = `${location.origin}${location.pathname.replace(/\/+$/, "")}`;
-  const storageKey = `ffab:${pageKey}`;
   // UI preferences, shared across pages: whether picked elements wear their
   // number badge and/or their outline on the page. Each is its own switch.
   const settingsKey = "ffab:settings";
@@ -393,27 +404,143 @@
     }
     loaded = true;
     if (dirty) return; // the reviewer got there first — their state wins
+
+    // Records written before remarks were scoped to the origin live under
+    // `ffab:<origin><path>` — one key per page. Fold them into the site
+    // record so nothing recorded on another page of this site is lost.
+    const legacy = await pullInLegacyPageRecords();
+    if (legacy.length) rec = mergeRecords(rec, legacy);
+
     annotations = rec?.annotations ?? [];
     basket = rec?.basket ?? [];
     steps = rec?.steps ?? [];
     review = rec?.review ?? "";
     shots = Array.isArray(rec?.shots) ? rec.shots : [];
     seq = rec?.seq ?? annotations.reduce((m, a) => Math.max(m, a.num || 0), 0) + 1;
+
+    // Entries picked before the site scope have no `page`. Recover it from
+    // the context they were picked in, and renumber so marker numbers stay
+    // unique across the pages folded together — then persist once.
+    const stampNeeded = [...annotations, ...basket, ...steps, ...shots].some((e) => !e.page);
+    if (stampNeeded) {
+      for (const e of [...annotations, ...basket, ...steps])
+        if (!e.page) e.page = pageFromDocCtx(e.docCtx) || pageKey;
+      for (const s of shots) if (!s.page) s.page = pageOfUrl(s.url);
+      if (legacy.length) {
+        // mergeRecords renumbers only when it folds pages together; the
+        // record found AT storageKey (a pre-scope root-page record) also
+        // needs unique numbers once other pages join it.
+        annotations.sort((a, b) => String(a.at).localeCompare(String(b.at)));
+        annotations.forEach((a, i) => {
+          a.num = i + 1;
+        });
+        seq = annotations.length + 1;
+      }
+    }
     shots.forEach(primeShot);
     $("ffab-dr-showbadge").checked = showBadges;
     $("ffab-dr-showbox").checked = showOutlays;
     render();
+    if (legacy.length || stampNeeded) {
+      if (await save()) dropLegacyKeys(legacy);
+    }
   }
 
+  /* Returns whether the write landed — the migration uses it to know when
+   * the legacy keys it folded in are safe to drop. */
   async function save() {
     dirty = true;
-    if (!loaded) return; // never write a record we have not read yet
+    if (!loaded) return false; // never write a record we have not read yet
     try {
       await browser.storage.local.set({
         [storageKey]: { annotations, seq, basket, steps, review, shots },
       });
+      return true;
     } catch {
       // storage full or unavailable — remarks still live for this session
+      return false;
+    }
+  }
+
+  /* The fold is complete once it has been written — drop the old per-page
+   * keys so the next page load does not fold them again. Best effort: a
+   * failure only means the (idempotent) fold re-runs on the next load. */
+  function dropLegacyKeys(legacy) {
+    if (!legacy.length) return;
+    try {
+      browser.storage.local?.remove?.(legacy.map((l) => `ffab:${l.page}`))?.catch?.(() => {});
+    } catch {
+      /* old keys stay — nothing doubles, the merge is idempotent */
+    }
+  }
+
+  /* ---- pre-site-scope migration ------------------------------------------
+   * Old builds keyed the record per page (`ffab:<origin><path>`). Collect
+   * every such key for this origin (the character after the origin must be
+   * "/" or nothing, so `https://example.com.evil` never matches), fold their
+   * records into one, and drop the old keys once the fold is persisted. */
+  async function pullInLegacyPageRecords() {
+    let all = null;
+    try {
+      all = await browser.storage.local.get(null);
+    } catch {
+      return []; // storage unreadable — nothing to fold in
+    }
+    const prefix = `ffab:${siteKey}`;
+    return Object.keys(all || {})
+      .filter((k) => k !== storageKey && k.startsWith(prefix) && (k.length === prefix.length || k[prefix.length] === "/"))
+      .map((k) => ({ page: k.slice("ffab:".length), rec: all[k] }));
+  }
+
+  /* Fold legacy per-page records into the site record. Each entry is stamped
+   * with the page its key names; annotations are renumbered in pick order so
+   * marker numbers stay unique across the pages that were folded together. */
+  function mergeRecords(rec, legacy) {
+    const out = {
+      annotations: [...(rec?.annotations ?? [])],
+      basket: [...(rec?.basket ?? [])],
+      steps: [...(rec?.steps ?? [])],
+      review: rec?.review ?? "",
+      shots: [...(rec?.shots ?? [])],
+    };
+    for (const { page, rec: r } of legacy) {
+      if (!r || typeof r !== "object") continue;
+      for (const a of Array.isArray(r.annotations) ? r.annotations : [])
+        out.annotations.push({ ...a, page: a.page ?? page });
+      for (const b of Array.isArray(r.basket) ? r.basket : [])
+        if (!out.basket.some((x) => x.selector === b.selector))
+          out.basket.push({ ...b, page: b.page ?? page });
+      for (const s of Array.isArray(r.steps) ? r.steps : [])
+        out.steps.push({ ...s, page: s.page ?? page });
+      for (const s of Array.isArray(r.shots) ? r.shots : [])
+        out.shots.push({ ...s, page: s.page ?? pageOfUrl(s.url) });
+      if (typeof r.review === "string" && r.review.trim() && !out.review.includes(r.review))
+        out.review = out.review.trim() ? out.review + "\n\n" + r.review : r.review;
+    }
+    out.annotations.sort((a, b) => String(a.at).localeCompare(String(b.at)));
+    out.annotations.forEach((a, i) => {
+      a.num = i + 1;
+    });
+    out.seq = out.annotations.length + 1;
+    return out;
+  }
+
+  /* Recover the page an entry was picked on from its recorded context
+   * ("Title · host/path") — best effort, null when unrecognisable. */
+  function pageFromDocCtx(ctx) {
+    const i = (ctx || "").lastIndexOf(" · ");
+    if (i === -1) return null;
+    const rest = ctx.slice(i + 3);
+    const slash = rest.indexOf("/");
+    return `${siteKey}${slash === -1 ? "" : rest.slice(slash).replace(/\/+$/, "")}`;
+  }
+
+  function pageOfUrl(url) {
+    try {
+      const u = new URL(url);
+      return `${u.origin}${u.pathname.replace(/\/+$/, "")}`;
+    } catch {
+      return pageKey;
     }
   }
 
@@ -818,7 +945,7 @@
       flashButton($("ffab-dr-shot"), "⚠ Capture failed", false);
       return;
     }
-    shots.push({ id: seq++, at: new Date().toISOString(), rect, url: location.href, note: "", image });
+    shots.push({ id: seq++, at: new Date().toISOString(), rect, url: location.href, page: pageKey, note: "", image });
     await save();
     render();
     shotBlob(shots[shots.length - 1], (b) => b && writeImageToClipboard(b));
@@ -1224,7 +1351,7 @@
         content = text.slice(0, 120);
       }
     }
-    return { docCtx, label, content: (content || "").slice(0, 140), rect, ...(fixed ? { pin: "fixed" } : {}), ...(await reactInfo(el)) };
+    return { page: pageKey, docCtx, label, content: (content || "").slice(0, 140), rect, ...(fixed ? { pin: "fixed" } : {}), ...(await reactInfo(el)) };
   }
 
   /** True when the element or an ancestor is position:fixed — such elements
@@ -1374,6 +1501,13 @@
   const offScreen = (b) =>
     b.left + b.width < -30 || b.left > innerWidth + 30 || b.top + b.height < -30 || b.top > innerHeight + 30;
 
+  /* The on-page indicators paint only for entries picked on THIS page: a
+   * selector recorded on another page of the site may coincidentally match
+   * something here — the remark stays in the drawer, but it draws no box and
+   * wears no badge away from the page it belongs to. Entries without a page
+   * (a record pasted through Load) are treated as this page's. */
+  const onThisPage = (e) => !e.page || e.page === pageKey;
+
   /* The persistent outline around each picked element — the "this one, right
      here" the number badge alone can't always say. Painted under the badges;
      never captures clicks. */
@@ -1392,8 +1526,8 @@
       d.style.height = `${b.height}px`;
       box.appendChild(d);
     };
-    annotations.forEach((a) => paint(a, a.status === "resolved" ? "ffab-box-resolved" : ""));
-    basket.forEach((b) => paint(b, "ffab-box-del"));
+    annotations.filter(onThisPage).forEach((a) => paint(a, a.status === "resolved" ? "ffab-box-resolved" : ""));
+    basket.filter(onThisPage).forEach((b) => paint(b, "ffab-box-del"));
   }
 
   function renderMarkers() {
@@ -1417,7 +1551,7 @@
       m.addEventListener("click", () => onClick(m));
       box.appendChild(m);
     };
-    annotations.forEach((a) =>
+    annotations.filter(onThisPage).forEach((a) =>
       paint(
         a,
         "ffab-marker" + (a.status === "resolved" ? " ffab-resolved" : ""),
@@ -1428,7 +1562,7 @@
     );
     // basket items get their own ✕ badge so marked-for-removal elements are
     // readable at a glance, distinct from the numbered remark markers
-    basket.forEach((b) =>
+    basket.filter(onThisPage).forEach((b) =>
       paint(b, "ffab-marker ffab-marker-del", "✕", `Remove: ${b.label || b.selector}`, () =>
         show($("ffab-drawer")),
       b.selector
@@ -2353,7 +2487,7 @@
     }
     pendingTarget = el
       ? { selector: sel, ...(await describeElement(el)) }
-      : { selector: sel, docCtx: "(selector from Inspector)", label: "element (not currently rendered)", content: "" };
+      : { selector: sel, page: pageKey, docCtx: "(selector from Inspector)", label: "element (not currently rendered)", content: "" };
     pendingTargets = [];
     $("ffab-dr-sel-input").value = "";
     openPopover(innerWidth / 2 - 170, innerHeight / 2 - 150);
@@ -2420,7 +2554,7 @@
     const open = annotations.filter((a) => a.status === "open");
     const L = [
       `# UI feedback — ${document.title || location.host}`,
-      `Page: ${pageKey}`,
+      `Site: ${siteKey} · Page: ${pageKey}`,
       `Exported: ${new Date().toLocaleString()} · ${open.length} open remark(s), ${annotations.length} total` +
         (steps.length ? ` · ${steps.length} step(s) to reproduce` : "") +
         (basket.length ? ` · ${basket.length} element(s) to remove` : "") +
@@ -2454,16 +2588,22 @@
       L.push("");
     }
     if (shots.length) {
-      // The image itself lands on the clipboard when a shot is saved — paste
-      // it into the chat. File references remain for those who prefer
-      // attaching (names match what Save → png writes).
+      // The brief references each shot by relative file name using real
+      // markdown image syntax — keep the PNGs next to the .md (Save → md
+      // lands them in the same folder automatically) and any viewer renders
+      // the images inline. No base64: the files stay attachable and the
+      // brief stays small enough to paste into a chat.
       L.push(`## Screenshots`, "");
-      L.push(`Each shot is saved as a PNG in the reviewer's Downloads folder — read it from disk by the file name (or attach it; copying the brief also refreshes the files).`, "");
+      L.push(
+        `The \`![](…)\` references below resolve when the PNG files sit in the same folder as this brief — Save → 📝 md downloads both together. The annotated image also lands on the clipboard whenever a shot is saved.`,
+        ""
+      );
       shots.forEach((s, i) => {
+        const name = shotFileName(i);
         L.push(
           `${i + 1}. ${s.note || "(no note)"} — ${Math.round(s.rect.width)}×${Math.round(s.rect.height)} · ${s.url}`
         );
-        L.push(`   File: \`${shotFileName(i)}\` (in the reviewer's ~/Downloads folder)`);
+        L.push(`   ![${(s.note || `screenshot ${i + 1}`).replace(/[[\]]/g, "")}](${name})`);
       });
       L.push("");
     }
@@ -2720,6 +2860,9 @@
   $("ffab-dr-fmt-md").addEventListener("click", () => {
     closeFmt();
     downloadFeedback();
+    // The brief embeds its shots by relative file name — land the PNGs in the
+    // same motion so the saved folder renders the images inline.
+    if (shots.length) downloadShotFiles(null);
   });
 
   $("ffab-dr-fmt-json").addEventListener("click", () => {
@@ -2729,6 +2872,7 @@
       format: 1,
       exported: new Date().toISOString(),
       pageKey,
+      site: siteKey,
       annotations,
       seq,
       basket,
@@ -2781,7 +2925,9 @@
 
   // Shared by every load path: validate and adopt a record. Sets dirty and
   // loaded so the async storage load() can never lay the old record back over
-  // this, and so save() actually writes.
+  // this, and so save() actually writes. Entries without a `page` (records
+  // exported before the site scope) are stamped from their recorded context,
+  // falling back to this page — a pasted review is reviewed where it lands.
   async function applyLoadedRecord(rec) {
     if (!rec || !Array.isArray(rec.annotations)) throw new Error("not a feedback record");
     annotations = rec.annotations;
@@ -2790,6 +2936,9 @@
     shots = Array.isArray(rec.shots) ? rec.shots : [];
     shots.forEach(primeShot);
     review = typeof rec.review === "string" ? rec.review : "";
+    for (const e of [...annotations, ...basket, ...steps])
+      if (!e.page) e.page = pageFromDocCtx(e.docCtx) || pageKey;
+    for (const s of shots) if (!s.page) s.page = pageOfUrl(s.url);
     seq =
       typeof rec.seq === "number"
         ? rec.seq

@@ -123,8 +123,9 @@ const HARNESS_JS = `
   window.browser = {
     storage: {
       local: {
-        get: async (k) => ({ [k]: store[k] }),
+        get: async (k) => (k == null ? { ...store } : { [k]: store[k] }),
         set: async (obj) => { Object.assign(store, obj); },
+        remove: async (k) => { for (const x of Array.isArray(k) ? k : [k]) delete store[x]; },
       },
     },
     runtime: {
@@ -1016,9 +1017,10 @@ const HARNESS_JS = `
       await sleep(100);
       expWaitB += 100;
     }
-    check("the brief references the screenshot files (attachable PNGs, no base64)",
+    check("the brief embeds the screenshots as markdown images (relative files, no base64)",
       window.__export.indexOf("## Screenshots") !== -1 &&
-        window.__export.indexOf("feedback-page-shot-1.png") !== -1 &&
+        window.__export.indexOf("![") !== -1 &&
+        window.__export.indexOf("](feedback-page-shot-1.png)") !== -1 &&
         window.__export.indexOf("data:image/png;base64,") === -1);
     let dlWait = 0;
     while (dlWait < 3000 && window.__downloads.length === 0) {
@@ -1210,12 +1212,12 @@ const HARNESS_JS = `
       format: 1,
       annotations: [
         { num: 1, status: "open", note: "loaded from paste", selector: "#email",
-          label: "input “Email”", docCtx: "Invoice scanner · /index.html", content: "", at: new Date().toISOString() },
+          label: "input “Email”", docCtx: "Invoice scanner · " + location.pathname, content: "", at: new Date().toISOString() },
       ],
       seq: 2,
       basket: [],
       steps: [
-        { selector: "#save", label: "button “Save”", docCtx: "Invoice scanner · /index.html", content: "", at: new Date().toISOString() },
+        { selector: "#save", label: "button “Save”", docCtx: "Invoice scanner · " + location.pathname, content: "", at: new Date().toISOString() },
       ],
       review: "loaded review",
     };
@@ -1245,6 +1247,44 @@ const HARNESS_JS = `
     click($("ffab-dr-load-cancel"));
     await sleep(30);
     check("cancel closes the paste box", $("ffab-dr-loadbox").classList.contains("ffab-hidden"));
+
+    // 15. site scope: a remark recorded on another page of the same origin
+    //     survives navigation — it shows in the drawer, but away from its
+    //     page it paints no badge and no outline. Seeded as a legacy
+    //     per-page record and folded in by re-injecting the script (exactly
+    //     what an extension update does in a live tab).
+    window.__store()["ffab:file:///other.html"] = {
+      annotations: [
+        { num: 7, status: "open", note: "other page remark", selector: "#add-user",
+          label: "button \\"Add user\\"", docCtx: "Other \\u00b7 /other.html", content: "", at: "2024-01-01T00:00:00.000Z" },
+      ],
+      seq: 8, basket: [], steps: [], review: "", shots: [],
+    };
+    if (window.__ffabTeardown) window.__ffabTeardown();
+    const reinject = document.createElement("script");
+    reinject.src = "content.js";
+    document.body.appendChild(reinject);
+    let foldWait = 0;
+    while (foldWait < 3000 && window.__store()["ffab:file:///other.html"]) {
+      await sleep(50); // load() must read, fold, save, then drop the old key
+      foldWait += 50;
+    }
+    check("a legacy per-page record is folded into the site record",
+      !window.__store()["ffab:file:///other.html"] && rec().annotations.length === 2,
+      JSON.stringify(Object.keys(window.__store())));
+    const folded = rec().annotations.filter((a) => a.note === "other page remark")[0];
+    check("the folded remark keeps the page it was picked on",
+      !!folded && folded.page === "file:///other.html", JSON.stringify(folded));
+    check("folded remarks are renumbered to unique numbers",
+      rec().annotations.every((a, i) => a.num === i + 1),
+      JSON.stringify(rec().annotations.map((a) => a.num)));
+    check("both remarks show in the drawer on this page",
+      document.querySelectorAll("#ffab-dr-list .ffab-ann").length === 2);
+    check("away from its page a remark wears no number badge",
+      document.querySelectorAll("#ffab-markers .ffab-marker").length === 1 &&
+        document.querySelector("#ffab-markers .ffab-marker").textContent === "2");
+    check("away from its page a remark draws no outline",
+      document.querySelectorAll("#ffab-boxes .ffab-box").length === 1);
 
     const out = document.createElement("pre");
     out.id = "result";

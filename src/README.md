@@ -64,8 +64,11 @@ comments in `background.js` and `content.js`.
   coordinates for flow content, viewport coordinates for elements that were
   under a `position:fixed` ancestor (drawers, modals). Two drawer checkboxes
   turn the badges and the outlines off and on independently; the choices
-  persist. Remarks persist per page in `browser.storage.local` (survive
-  reloads and browser restarts).
+  persist. Remarks persist per site in `browser.storage.local` — every page
+  under the same origin shares one record (survive reloads, navigation within
+  the site, and browser restarts). A remark picked on another page of the site
+  still shows in the drawer, but wears no badge and draws no outline away from
+  its page.
 - **Drawer** — every remark with *locate* (scrolls to the element and flashes
   it), *resolve/reopen*, and *delete*; every step with *locate* and *drop*.
   Footer accepts a raw CSS selector pasted from Firefox Inspect. **🗑 Clear all**

@@ -54,8 +54,11 @@ unsigned zip — load it unpacked, or upload it to the Chrome Web Store.
   a later session — and the composited image is what the agent sees in the
   brief and the JSON.
 - **💾 Save remarks** — numbered markers pin to elements (click one to reopen
-  and edit its comment), persist per page in `browser.storage.local` (survive
-  reloads and restarts). Each picked element also wears a **persistent outline**,
+  and edit its comment), persist **per site** in `browser.storage.local`
+  (every page under the same origin shares one record, so a review collected
+  across the pages of one app travels with you — a remark picked on another
+  page shows in the drawer but paints no badge or outline away from its page).
+  Each picked element also wears a **persistent outline**,
   and both indicators **track the live element on every paint** — scrolling
   (the page or an inner container), zoom, and layout shifts all keep them
   glued to it. When the element no longer exists (drawer closed, row removed),
@@ -69,7 +72,9 @@ unsigned zip — load it unpacked, or upload it to the Chrome Web Store.
   clipboard and, when there are screenshots, **also downloads their PNG files**
   — so pasting the brief into a chat is always followed by attachable files
   (the button reads "✓ Copied + N images"). **Save** swaps in place for a
-  choice: **📝 md** (the brief) or
+  choice: **📝 md** (the brief — screenshots are embedded as `![](…)` references to
+  the PNG files, which are downloaded in the same motion, so the saved folder
+  renders images inline in any markdown viewer) or
   **🧾 json** (the full record — remarks, steps, review, basket, screenshots), or
   **📷 png** (each screenshot as a real annotated file — attach them to the chat
   so the agent can view them; the brief references the exact file names).
