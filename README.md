@@ -96,7 +96,10 @@ unsigned zip — load it unpacked, or upload it to the Chrome Web Store.
   rather than in a dialog.
 - **Toolbar button** drops the on-page **📝 Feedback *n* pill** (and shows an
   open-remark badge count); the drawer opens only from that pill, and the toolbar
-  button puts the pill — and everything with it — away again.
+  button puts the pill — and everything with it — away again. Clicking a number
+  badge reopens its remark — and can **🗑 delete** it right there. The pill itself
+  carries a **✕ clear-all** whenever there is something to clear, asking ✓/✕ in
+  place before the wipe.
 
 ## Install
 

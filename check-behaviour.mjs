@@ -1336,6 +1336,51 @@ const HARNESS_JS = `
     check("away from its page a remark draws no outline",
       document.querySelectorAll("#ffab-boxes .ffab-box").length === 1);
 
+    // 16. the badge's popover can delete its own remark, and the pill can
+    //     clear everything with an inline confirm.
+    const marker2 = [...document.querySelectorAll("#ffab-markers .ffab-marker")].find((m) => m.textContent === "2");
+    click(marker2);
+    await sleep(30);
+    check("the badge popover offers delete on an existing remark",
+      !$("ffab-ap-del").classList.contains("ffab-hidden"));
+    click($("ffab-ap-del"));
+    await sleep(30);
+    check("delete from the badge removes the remark",
+      rec().annotations.length === 1 && $("ffab-pop").classList.contains("ffab-hidden"),
+      JSON.stringify(rec().annotations.map((a) => a.num)));
+    // a fresh pick has nothing to delete yet
+    click($("ffab-dr-pick"));
+    click($("email"));
+    await sleep(60);
+    check("a fresh pick hides the delete button", $("ffab-ap-del").classList.contains("ffab-hidden"));
+    click($("ffab-ap-cancel"));
+    await sleep(30);
+    // the pill carries a clear ✕ whenever there is something to clear
+    check("the pill shows its clear affordance when there is something to clear",
+      !$("ffab-fab-clear").classList.contains("ffab-hidden"));
+    click($("ffab-fab-clear"));
+    await sleep(30);
+    check("the pill asks in place before wiping",
+      $("ffab-fab").classList.contains("ffab-asking") &&
+        $("ffab-fab-clear").classList.contains("ffab-hidden"));
+    click($("ffab-fab-ask-no"));
+    await sleep(30);
+    check("the pill's cross cancels the wipe",
+      !$("ffab-fab").classList.contains("ffab-asking") && rec().annotations.length === 1);
+    click($("ffab-fab-clear"));
+    await sleep(30);
+    click($("ffab-fab-ask-yes"));
+    await sleep(50);
+    check("the pill's tick clears everything",
+      rec().annotations.length === 0 && rec().steps.length === 0 && rec().notes.length === 0 &&
+        rec().shots.length === 0 && rec().review === "" && rec().basket.length === 0,
+      JSON.stringify(Object.keys(rec())));
+    check("the pill hides its clear affordance once everything is gone",
+      $("ffab-fab-clear").classList.contains("ffab-hidden"));
+    check("the pill reports the clear on its own label",
+      $("ffab-fab-label").textContent.indexOf("Cleared") !== -1,
+      $("ffab-fab-label").textContent);
+
     const out = document.createElement("pre");
     out.id = "result";
     out.textContent = "RESULTS\\n" + log.join("\\n") + "\\nEXPORT_START\\n" + md + "\\nEXPORT_END";

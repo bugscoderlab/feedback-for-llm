@@ -600,6 +600,7 @@
       <div class="ffab-sel" id="ffab-ap-sel"></div>
       <textarea id="ffab-ap-note" placeholder="Describe the change you want, e.g. “make this column wider” or “move this field above the table”…"></textarea>
       <div class="ffab-row">
+        <button class="ffab-btn ffab-del ffab-hidden" id="ffab-ap-del" title="Delete this remark">🗑 Delete</button>
         <button class="ffab-btn ffab-ghost" id="ffab-ap-cancel">Cancel</button>
         <button class="ffab-btn ffab-primary" id="ffab-ap-save">💾 Save remark</button>
       </div>
@@ -670,7 +671,11 @@
         <button class="ffab-btn ffab-ghost" id="ffab-dr-sel-add">Attach</button>
       </div>
     </div>
-    <button id="ffab-fab" class="ffab-hidden" title="Feedback for LLM"><span id="ffab-fab-label">📝 Feedback</span> <span class="ffab-cnt" id="ffab-cnt">0</span></button>
+    <button id="ffab-fab" class="ffab-hidden" title="Feedback for LLM">
+      <span id="ffab-fab-label">📝 Feedback</span> <span class="ffab-cnt" id="ffab-cnt">0</span>
+      <span class="ffab-fab-clear" id="ffab-fab-clear" title="Clear all feedback">✕</span>
+      <span class="ffab-fab-ask" id="ffab-fab-ask">Clear all? <b id="ffab-fab-ask-yes" title="Yes, clear everything">✓</b> <b id="ffab-fab-ask-no" title="No, keep it">✕</b></span>
+    </button>
     <div id="ffab-markers"></div>
     <div id="ffab-boxes"></div>
     <div id="ffab-run" class="ffab-hidden"></div>
@@ -1466,6 +1471,7 @@
 
   function openPopover(x, y) {
     editingNum = null;
+    hide($("ffab-ap-del")); // a fresh pick has no remark to delete yet
     const multi = pendingTargets.length > 0;
     $("ffab-ap-save").textContent = multi
       ? `💾 Save on ${pendingTargets.length} element${pendingTargets.length === 1 ? "" : "s"}`
@@ -1503,6 +1509,7 @@
   function openEditPopover(a, x, y) {
     editingNum = a.num;
     pendingTargets = []; // editing one remark must not fan out onto a stale run
+    show($("ffab-ap-del")); // the badge's popover can also remove the remark
     $("ffab-ap-save").textContent = "💾 Save changes";
     const cl = compLine(a);
     $("ffab-ap-ctx").innerHTML =
@@ -1523,6 +1530,16 @@
   }
 
   $("ffab-ap-cancel").addEventListener("click", closePopover);
+  // Deleting from the badge's own popover — same immediate delete as the
+  // drawer's 🗑, without the trip to the drawer.
+  $("ffab-ap-del").addEventListener("click", async () => {
+    if (editingNum == null) return;
+    const i = annotations.findIndex((x) => x.num === editingNum);
+    if (i !== -1) annotations.splice(i, 1);
+    closePopover();
+    await save();
+    render();
+  });
   $("ffab-ap-save").addEventListener("click", async () => {
     const note = $("ffab-ap-note").value.trim();
     if (!note) return;
@@ -1737,6 +1754,7 @@
             ? shots.length
             : open;
     syncClearAll();
+    syncPillClear();
     try {
       browser.runtime.sendMessage({ type: "ffab:badge", count: open });
     } catch {
@@ -2564,6 +2582,34 @@
       return;
     }
     setDrawerOpen(!isDrawerOpen());
+  });
+  // Clear all from the pill itself: a ✕ rides on the pill whenever there is
+  // something to clear, and asks in place (the pill swaps to ✓/✕) before the
+  // wipe — the same explicit confirm the drawer uses, no dialog.
+  let pillAsk = false;
+  function syncPillClear() {
+    const any = !!(annotations.length || basket.length || steps.length || review.trim() || notes.length || shots.length);
+    $("ffab-fab-clear").classList.toggle("ffab-hidden", !any || !!pickMode || pillAsk);
+  }
+  $("ffab-fab-clear").addEventListener("click", (e) => {
+    e.stopPropagation(); // the pill's own click toggles the drawer
+    pillAsk = true;
+    $("ffab-fab").classList.add("ffab-asking");
+    syncPillClear();
+  });
+  $("ffab-fab-ask-no").addEventListener("click", (e) => {
+    e.stopPropagation();
+    pillAsk = false;
+    $("ffab-fab").classList.remove("ffab-asking");
+    syncPillClear();
+  });
+  $("ffab-fab-ask-yes").addEventListener("click", async (e) => {
+    e.stopPropagation();
+    pillAsk = false;
+    $("ffab-fab").classList.remove("ffab-asking");
+    await clearEverything();
+    syncPillClear();
+    flashButton($("ffab-fab-label"), "✓ Cleared", true);
   });
   $("ffab-dr-close").addEventListener("click", () => setDrawerOpen(false));
   // A press anywhere outside the UI (drawer, pill, popover, markers…) puts the

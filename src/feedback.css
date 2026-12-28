@@ -256,6 +256,8 @@ body.ffab-stepping #ffab-highlight {
   margin-top: 10px;
   justify-content: flex-end;
 }
+#ffab-pop #ffab-ap-del { margin-right: auto; }
+#ffab-pop #ffab-ap-del.ffab-hidden { display: none; }
 
 /* ---------- buttons ---------- */
 
@@ -510,6 +512,37 @@ body.ffab-stepping #ffab-highlight {
   0%, 100% { box-shadow: 0 0 0 0 rgba(79, 70, 229, 0.5); }
   50% { box-shadow: 0 0 0 10px rgba(79, 70, 229, 0); }
 }
+
+/* The ✕ that clears everything rides on the pill whenever there is
+   something to clear; while picking it is hidden (the pill is the cancel
+   button then) and during its own confirm it gives way to the ✓/✕ pair. */
+#ffab-fab .ffab-fab-clear {
+  background: rgba(255, 255, 255, 0.14);
+  border-radius: 999px;
+  min-width: 20px;
+  height: 20px;
+  display: grid;
+  place-items: center;
+  font-size: 11px;
+  line-height: 1;
+  padding: 0 3px;
+}
+#ffab-fab .ffab-fab-clear:hover { background: #c02b2b; }
+#ffab-fab .ffab-fab-clear.ffab-hidden { display: none; }
+/* The inline confirm swaps in for the label, the count, and the ✕. */
+#ffab-fab .ffab-fab-ask { display: none; }
+#ffab-fab.ffab-asking .ffab-fab-ask { display: inline; }
+#ffab-fab.ffab-asking .ffab-fab-label,
+#ffab-fab.ffab-asking .ffab-cnt,
+#ffab-fab.ffab-asking .ffab-fab-clear { display: none; }
+#ffab-fab .ffab-fab-ask b {
+  cursor: pointer;
+  padding: 1px 5px;
+  border-radius: 6px;
+}
+#ffab-fab .ffab-fab-ask b:hover { background: rgba(255, 255, 255, 0.18); }
+#ffab-fab .ffab-fab-ask #ffab-fab-ask-yes { color: #6ee7b7; }
+#ffab-fab .ffab-fab-ask #ffab-fab-ask-no { color: #fca5a5; }
 
 /* ---------- drawer ---------- */
 

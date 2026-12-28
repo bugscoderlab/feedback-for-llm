@@ -117,6 +117,9 @@ comments in `background.js` and `content.js`.
 - **Toolbar button** drops the on-page **📝 Feedback *n* pill** and shows an
   open-remark badge count. The drawer opens only from the pill; clicking the toolbar
   button again takes the pill (and drawer) away, so a page stays clean until asked.
+  A number-badge click reopens its remark — with **🗑 delete** right in the
+  popover — and the pill carries a **✕ clear-all** (asking ✓/✕ in place) whenever
+  anything exists to clear.
 
 ## Install (dev)
 
