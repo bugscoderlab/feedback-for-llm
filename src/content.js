@@ -382,6 +382,9 @@
   // numbered — step 2 is the second pick, so deleting one renumbers the rest.
   let steps = [];
   let review = "";
+  // free-text comments about the page itself — no element pick involved.
+  // { text, at }
+  let notes = [];
   // Set as soon as the reviewer changes anything. A storage read that resolves
   // after that must not lay the old record back on top of their change — which is
   // how "cleared" steps come back when an extension update re-injects this script
@@ -424,6 +427,7 @@
     basket = rec?.basket ?? [];
     steps = rec?.steps ?? [];
     review = rec?.review ?? "";
+    notes = Array.isArray(rec?.notes) ? rec.notes : [];
     shots = Array.isArray(rec?.shots) ? rec.shots : [];
     seq = rec?.seq ?? annotations.reduce((m, a) => Math.max(m, a.num || 0), 0) + 1;
 
@@ -462,7 +466,7 @@
     if (!loaded) return false; // never write a record we have not read yet
     try {
       await browser.storage.local.set({
-        [storageKey]: { annotations, seq, basket, steps, review, shots },
+        [storageKey]: { annotations, seq, basket, steps, review, notes, shots },
       });
       return true;
     } catch {
@@ -510,6 +514,7 @@
       basket: [...(rec?.basket ?? [])],
       steps: [...(rec?.steps ?? [])],
       review: rec?.review ?? "",
+      notes: [...(rec?.notes ?? [])],
       shots: [...(rec?.shots ?? [])],
     };
     for (const { page, rec: r } of legacy) {
@@ -521,6 +526,8 @@
           out.basket.push({ ...b, page: b.page ?? page });
       for (const s of Array.isArray(r.steps) ? r.steps : [])
         out.steps.push({ ...s, page: s.page ?? page });
+      for (const n of Array.isArray(r.notes) ? r.notes : [])
+        out.notes.push({ ...n, page: n.page ?? page });
       for (const s of Array.isArray(r.shots) ? r.shots : [])
         out.shots.push({ ...s, page: s.page ?? pageOfUrl(s.url) });
       if (typeof r.review === "string" && r.review.trim() && !out.review.includes(r.review))
@@ -567,6 +574,7 @@
     "ffab-marker",
     "ffab-dr-steps",
     "ffab-dr-review",
+    "ffab-dr-notes",
     "ffab-dr-shots",
     "ffab-editor",
   ];
@@ -645,6 +653,14 @@
       <div class="ffab-dr-review ffab-hidden" id="ffab-dr-review">
         <div class="ffab-rv-head">Review</div>
         <textarea id="ffab-dr-review-note" placeholder="What you were doing, what you expected, what happened — the agent reads this above your remarks."></textarea>
+      </div>
+      <div class="ffab-dr-notes" id="ffab-dr-notes">
+        <div class="ffab-rv-head">🗒 Page notes</div>
+        <div id="ffab-dr-notes-list"></div>
+        <div class="ffab-dr-note-add">
+          <input id="ffab-dr-note-input" placeholder="Comment on the page as a whole — no element needed">
+          <button class="ffab-btn ffab-ghost" id="ffab-dr-note-add-btn">Add</button>
+        </div>
       </div>
       <div class="ffab-dr-basket ffab-hidden" id="ffab-dr-basket"></div>
       <div class="ffab-dr-shots ffab-hidden" id="ffab-dr-shots"></div>
@@ -1660,7 +1676,7 @@
 
   /** Clear all is offered only when there is something to clear. */
   function syncClearAll() {
-    const any = !!(annotations.length || basket.length || steps.length || review.trim() || shots.length);
+    const any = !!(annotations.length || basket.length || steps.length || review.trim() || notes.length || shots.length);
     if (!any) closeAsk(); // a hidden button must not come back with its ask open
     $("ffab-dr-clear").classList.toggle("ffab-hidden", !any);
   }
@@ -1752,7 +1768,7 @@
       </div>`;
           })
           .join("")
-      : `<div class="ffab-dr-empty">No remarks yet.<br>Click <b>🎯 Pick element</b>, then click anything — a field, a column, a button — and write what you want changed.<br><br>To explain the run that got you here, use <b>🧭 Record steps</b> — click element after element, then Esc and write your review.<br><br>To delete elements instead, use <b>🚫 Remove element</b> — picks drop straight into the removal basket.<br><br>To say the same thing about a whole group, use <b>🎯 Pick several</b> — click each element, press Esc, and write the note once; it lands on each as its own remark.<br><br>To show instead of tell, use <b>📷 Screenshot region</b> — drag a rectangle and the shot is saved with your note.<br><br>Or paste a CSS selector from Firefox Inspect below.</div>`;
+      : `<div class="ffab-dr-empty">No remarks yet.<br>Click <b>🎯 Pick element</b>, then click anything — a field, a column, a button — and write what you want changed.<br><br>To explain the run that got you here, use <b>🧭 Record steps</b> — click element after element, then Esc and write your review.<br><br>To delete elements instead, use <b>🚫 Remove element</b> — picks drop straight into the removal basket.<br><br>To say the same thing about a whole group, use <b>🎯 Pick several</b> — click each element, press Esc, and write the note once; it lands on each as its own remark.<br><br>To show instead of tell, use <b>📷 Screenshot region</b> — drag a rectangle and the shot is saved with your note.<br><br>To comment on the page as a whole, use the <b>🗒 Page notes</b> box above.<br><br>Or paste a CSS selector from Firefox Inspect below.</div>`;
 
     list.querySelectorAll("button").forEach((b) =>
       b.addEventListener("click", async () => {
@@ -1770,6 +1786,7 @@
     );
 
     renderSteps();
+    renderNotes();
     renderBasket();
     renderShots();
     renderRun();
@@ -1778,13 +1795,39 @@
     renderMarkers();
   }
 
+  /* Page notes: free-text comments about the page as a whole — no element
+     pick involved. The input lives in the static markup (never re-rendered,
+     so typing is never interrupted); only the list is rebuilt. */
+  function renderNotes() {
+    const list = $("ffab-dr-notes-list");
+    list.innerHTML = notes.length
+      ? notes
+          .map(
+            (n, i) => `
+      <div class="ffab-bk-row">
+        <div class="ffab-bk-main">
+          <span class="ffab-bk-label">${escapeHtml(n.text)}</span>
+        </div>
+        <button class="ffab-bk-x" data-act="note-del" data-i="${i}" title="Delete note">✕</button>
+      </div>`
+          )
+          .join("")
+      : `<div class="ffab-run-empty">No page notes yet — add one below.</div>`;
+    list.querySelectorAll("button").forEach((b) =>
+      b.addEventListener("click", async () => {
+        if (b.dataset.act === "note-del") notes.splice(+b.dataset.i, 1);
+        await save();
+        render();
+      })
+    );
+  }
+
   /**
    * The walkthrough: the ordered run of picks, with the review box that explains
    * it right underneath. Rows reuse the basket's row classes — the two lists are
    * structurally the same thing, one red and one teal.
    */
-  function renderSteps() {
-    const box = $("ffab-dr-steps");
+  function renderSteps() {    const box = $("ffab-dr-steps");
     const has = !!steps.length;
     box.classList.toggle("ffab-hidden", !has);
     // The review box is static markup, so typing in it survives a re-render —
@@ -2546,6 +2589,23 @@
     clearTimeout(reviewSaveTimer);
     save();
   });
+  // Page notes: Enter (or Add) commits a comment about the page itself.
+  const addPageNote = async () => {
+    const inp = $("ffab-dr-note-input");
+    const text = inp.value.trim();
+    if (!text) return;
+    notes.push({ text, at: new Date().toISOString() });
+    inp.value = "";
+    await save();
+    render();
+  };
+  $("ffab-dr-note-add-btn").addEventListener("click", addPageNote);
+  $("ffab-dr-note-input").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault(); // a single-line input — Enter commits, never newlines
+      addPageNote();
+    }
+  });
   $("ffab-dr-sel-add").addEventListener("click", async () => {
     const sel = $("ffab-dr-sel-input").value.trim();
     if (!sel) return;
@@ -2628,6 +2688,7 @@
       `Exported: ${new Date().toLocaleString()} · ${open.length} open remark(s), ${annotations.length} total` +
         (steps.length ? ` · ${steps.length} step(s) to reproduce` : "") +
         (basket.length ? ` · ${basket.length} element(s) to remove` : "") +
+        (notes.length ? ` · ${notes.length} page note(s)` : "") +
         (shots.length ? ` · ${shots.length} screenshot(s)` : ""),
       "",
     ];
@@ -2641,6 +2702,13 @@
         ));
       L.push("");
       if (review.trim()) L.push("Review:", review.trim(), "");
+    }
+    if (notes.length) {
+      // Page-level comments, no element attached — continuation lines are
+      // indented so multi-line notes stay one list item.
+      L.push(`## Page notes`, "");
+      notes.forEach((n) => L.push(`- ${String(n.text).replace(/\n/g, "\n  ")}`));
+      L.push("");
     }
     if (!annotations.length) L.push("(no remarks)");
     annotations.forEach((a) => {
@@ -2901,6 +2969,7 @@
     steps = [];
     shots = [];
     review = "";
+    notes = [];
     seq = 1;
     $("ffab-dr-review-note").value = "";
     await save();
@@ -2908,7 +2977,7 @@
   }
 
   $("ffab-dr-clear").addEventListener("click", () => {
-    const empty = !annotations.length && !basket.length && !steps.length && !review.trim() && !shots.length;
+    const empty = !annotations.length && !basket.length && !steps.length && !review.trim() && !notes.length && !shots.length;
     if (empty) return;
     askConfirm("ffab-dr-clear", clearEverything);
   });
@@ -2955,6 +3024,7 @@
       basket,
       steps,
       review,
+      notes,
       shots,
     };
     const blob = new Blob([JSON.stringify(rec, null, 2)], { type: "application/json" });
@@ -3011,6 +3081,7 @@
     basket = Array.isArray(rec.basket) ? rec.basket : [];
     steps = Array.isArray(rec.steps) ? rec.steps : [];
     shots = Array.isArray(rec.shots) ? rec.shots : [];
+    notes = Array.isArray(rec.notes) ? rec.notes : [];
     shots.forEach(primeShot);
     review = typeof rec.review === "string" ? rec.review : "";
     for (const e of [...annotations, ...basket, ...steps])

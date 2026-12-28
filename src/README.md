@@ -69,6 +69,10 @@ comments in `background.js` and `content.js`.
   the site, and browser restarts). A remark picked on another page of the site
   still shows in the drawer, but wears no badge and draws no outline away from
   its page.
+- **🗒 Page notes** — comment on the page as a whole, no element pick involved:
+  an always-visible box in the drawer (Enter or Add) appends timestamped notes,
+  each deletable; they persist in the site record, export as a `## Page notes`
+  section in the brief, and travel in the JSON.
 - **Drawer** — every remark with *locate* (scrolls to the element and flashes
   it), *resolve/reopen*, and *delete*; every step with *locate* and *drop*.
   Footer accepts a raw CSS selector pasted from Firefox Inspect. **🗑 Clear all**

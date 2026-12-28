@@ -751,6 +751,22 @@ const HARNESS_JS = `
     await sleep(40);
     check("re-enabling the badges restores both", badgeCount() === 4 && boxCount() === 4);
 
+    // 7k. page notes: a comment on the page as a whole, no element pick
+    $("ffab-dr-note-input").value = "The whole page feels cramped on a 13-inch screen";
+    click($("ffab-dr-note-add-btn"));
+    await sleep(30);
+    check("a page note is saved without picking anything",
+      rec().notes.length === 1 && rec().notes[0].text.indexOf("cramped") !== -1,
+      JSON.stringify(rec().notes));
+    check("the note lands in the drawer list",
+      $("ffab-dr-notes-list").textContent.indexOf("cramped") !== -1);
+    check("the input is cleared after adding", $("ffab-dr-note-input").value === "");
+    // Enter commits too
+    $("ffab-dr-note-input").value = "Second note via Enter";
+    $("ffab-dr-note-input").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    await sleep(30);
+    check("Enter adds a page note", rec().notes.length === 2, JSON.stringify(rec().notes));
+
     // 8. the brief
     window.__export = ""; // the copy chain is async (toBlob) — wait for a FRESH export
     click($("ffab-dr-copy"));
@@ -783,6 +799,14 @@ const HARNESS_JS = `
         md.indexOf("src/components/PricingCard.tsx:42") !== -1);
     check("the brief fingerprints each element so similar components are unambiguous",
       md.indexOf("- Element: \\\`<button") !== -1 && md.indexOf("- Path: \\\`") !== -1);
+    check("page notes appear in the brief",
+      md.indexOf("## Page notes") !== -1 && md.indexOf("cramped") !== -1,
+      md.split("\\n").filter(function (l) { return l.indexOf("Page notes") !== -1; }).join(" | "));
+    document.querySelector('#ffab-dr-notes-list [data-act="note-del"]').click();
+    await sleep(30);
+    check("a page note can be deleted",
+      rec().notes.length === 1 && rec().notes[0].text.indexOf("Enter") !== -1,
+      JSON.stringify(rec().notes));
 
     // 8b. Region screenshots: arm the mode, drag a rectangle, and the stubbed
     //     background capture is cropped into the record; the note, the brief,
@@ -1164,6 +1188,7 @@ const HARNESS_JS = `
     check("clear all empties the stored review", rec().review === "", JSON.stringify(rec().review));
     check("clear all empties remarks and basket",
       rec().annotations.length === 0 && rec().basket.length === 0);
+    check("clear all empties the page notes", rec().notes.length === 0, JSON.stringify(rec().notes));
     check("clear all hides the steps section", $("ffab-dr-steps").classList.contains("ffab-hidden"));
     check("clear all empties the steps list", $("ffab-dr-steps").innerHTML === "");
     check("clear all empties the review box", $("ffab-dr-review-note").value === "");

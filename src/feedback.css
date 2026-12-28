@@ -693,6 +693,7 @@ body.ffab-stepping #ffab-highlight {
 #ffab-drawer .ffab-dr-actions,
 #ffab-drawer .ffab-dr-opts,
 #ffab-drawer .ffab-dr-review,
+#ffab-drawer .ffab-dr-notes,
 #ffab-drawer .ffab-dr-manual {
   flex: none;
 }
@@ -939,6 +940,32 @@ body.ffab-stepping #ffab-highlight {
   padding: 9px 16px 11px;
 }
 #ffab-dr-review.ffab-hidden { display: none; }
+/* Free-text comments about the page itself — no element pick involved. */
+#ffab-drawer .ffab-dr-notes {
+  border-bottom: 1px solid #e3e6ec;
+  padding: 9px 16px 11px;
+}
+#ffab-drawer .ffab-dr-notes .ffab-rv-head { color: #6d28d9; }
+#ffab-drawer .ffab-dr-notes .ffab-bk-row + .ffab-bk-row { border-top-color: #ececf3; }
+#ffab-drawer .ffab-dr-note-add {
+  display: flex;
+  gap: 6px;
+  margin-top: 6px;
+}
+#ffab-drawer .ffab-dr-note-add input {
+  flex: 1;
+  font: inherit;
+  font-size: 12.5px;
+  padding: 7px 9px;
+  border: 1px solid #e3e6ec;
+  border-radius: 8px;
+  color: #1a2233;
+  box-sizing: border-box;
+}
+#ffab-drawer .ffab-dr-note-add input:focus {
+  outline: 2px solid #f3eefe;
+  border-color: #6d28d9;
+}
 #ffab-drawer .ffab-dr-review .ffab-rv-head {
   font-size: 11.5px;
   font-weight: 700;
