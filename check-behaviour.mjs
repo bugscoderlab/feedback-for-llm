@@ -755,11 +755,14 @@ const HARNESS_JS = `
     $("ffab-dr-note-input").value = "The whole page feels cramped on a 13-inch screen";
     click($("ffab-dr-note-add-btn"));
     await sleep(30);
-    check("a page note is saved without picking anything",
-      rec().notes.length === 1 && rec().notes[0].text.indexOf("cramped") !== -1,
+    check("a page note is saved without picking anything, stamped with the page",
+      rec().notes.length === 1 && rec().notes[0].text.indexOf("cramped") !== -1 &&
+        rec().notes[0].title === "Invoices" && // the page's H1, not <title>
+        rec().notes[0].url === location.href,
       JSON.stringify(rec().notes));
-    check("the note lands in the drawer list",
-      $("ffab-dr-notes-list").textContent.indexOf("cramped") !== -1);
+    check("the note lands in the drawer list with its page caption",
+      $("ffab-dr-notes-list").textContent.indexOf("cramped") !== -1 &&
+        $("ffab-dr-notes-list").textContent.indexOf("Invoices") !== -1);
     check("the input is cleared after adding", $("ffab-dr-note-input").value === "");
     // Enter commits too
     $("ffab-dr-note-input").value = "Second note via Enter";
@@ -799,9 +802,10 @@ const HARNESS_JS = `
         md.indexOf("src/components/PricingCard.tsx:42") !== -1);
     check("the brief fingerprints each element so similar components are unambiguous",
       md.indexOf("- Element: \\\`<button") !== -1 && md.indexOf("- Path: \\\`") !== -1);
-    check("page notes appear in the brief",
-      md.indexOf("## Page notes") !== -1 && md.indexOf("cramped") !== -1,
-      md.split("\\n").filter(function (l) { return l.indexOf("Page notes") !== -1; }).join(" | "));
+    check("page notes appear in the brief, attributed to the page they were written on",
+      md.indexOf("## Page notes") !== -1 && md.indexOf("cramped") !== -1 &&
+        md.indexOf("**Invoices**") !== -1 && md.indexOf("(" + location.pathname + ")") !== -1,
+      md.split("\\n").filter(function (l) { return l.indexOf("Page notes") !== -1 || l.indexOf("Invoices**") !== -1; }).join(" | "));
     document.querySelector('#ffab-dr-notes-list [data-act="note-del"]').click();
     await sleep(30);
     check("a page note can be deleted",

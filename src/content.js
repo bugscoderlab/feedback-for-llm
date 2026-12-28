@@ -1798,19 +1798,48 @@
   /* Page notes: free-text comments about the page as a whole — no element
      pick involved. The input lives in the static markup (never re-rendered,
      so typing is never interrupted); only the list is rebuilt. */
+  /* The page's own name for a note: its H1 when there is one (that is what
+     the reviewer sees on screen), else the document title. */
+  function pageTitle() {
+    try {
+      const t = (document.querySelector("h1")?.textContent || "").trim();
+      if (t) return t.slice(0, 60);
+    } catch {
+      /* fall through to the document title */
+    }
+    return (document.title || location.pathname || "page").slice(0, 60);
+  }
+
+  /* Where a note was written: the H1/title names the screen, the URL path
+     pins it. Null for notes from older builds that carry neither. */
+  function noteWhere(n) {
+    if (!n.url && !n.title) return null;
+    let path = "";
+    try {
+      path = n.url ? new URL(n.url).pathname : "";
+    } catch {
+      path = "";
+    }
+    const name = (n.title || path || "page").slice(0, 60);
+    return { name, path };
+  }
+
   function renderNotes() {
     const list = $("ffab-dr-notes-list");
     list.innerHTML = notes.length
       ? notes
-          .map(
-            (n, i) => `
+          .map((n, i) => {
+            const w = noteWhere(n);
+            const caption = w ? (w.path && w.name !== w.path ? `${w.name} · ${w.path}` : w.name) : "";
+            return `
       <div class="ffab-bk-row">
         <div class="ffab-bk-main">
           <span class="ffab-bk-label">${escapeHtml(n.text)}</span>
+          ${caption ? `<span class="ffab-bk-sel">${escapeHtml(caption)}</span>` : ""}
         </div>
         <button class="ffab-bk-x" data-act="note-del" data-i="${i}" title="Delete note">✕</button>
-      </div>`
-          )
+      </div>`;
+          })
           .join("")
       : `<div class="ffab-run-empty">No page notes yet — add one below.</div>`;
     list.querySelectorAll("button").forEach((b) =>
@@ -2594,7 +2623,7 @@
     const inp = $("ffab-dr-note-input");
     const text = inp.value.trim();
     if (!text) return;
-    notes.push({ text, at: new Date().toISOString() });
+    notes.push({ text, at: new Date().toISOString(), url: location.href, page: pageKey, title: pageTitle() });
     inp.value = "";
     await save();
     render();
@@ -2704,10 +2733,20 @@
       if (review.trim()) L.push("Review:", review.trim(), "");
     }
     if (notes.length) {
-      // Page-level comments, no element attached — continuation lines are
-      // indented so multi-line notes stay one list item.
+      // Page-level comments, no element attached — each is prefixed with the
+      // H1 (or title) and path of the page it was written on, so notes from
+      // different screens of the site stay attributable. Continuation lines
+      // are indented so multi-line notes stay one list item.
       L.push(`## Page notes`, "");
-      notes.forEach((n) => L.push(`- ${String(n.text).replace(/\n/g, "\n  ")}`));
+      notes.forEach((n) => {
+        const text = String(n.text).replace(/\n/g, "\n  ");
+        const w = noteWhere(n);
+        L.push(
+          w
+            ? `- **${w.name}**${w.path && w.name !== w.path ? ` (${w.path})` : ""}: ${text}`
+            : `- ${text}`
+        );
+      });
       L.push("");
     }
     if (!annotations.length) L.push("(no remarks)");

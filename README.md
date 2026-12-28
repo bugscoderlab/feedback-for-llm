@@ -76,8 +76,10 @@ unsigned zip — load it unpacked, or upload it to the Chrome Web Store.
   the agent knows exactly which one you meant.
 - **🗒 Page notes** — comment on the page as a whole without picking anything:
   an always-visible box in the drawer adds timestamped notes (Enter or Add),
-  each deletable; they persist in the site record, export as a `## Page notes`
-  section in the brief, and travel in the JSON.
+  each deletable and stamped with the page it was written on — its H1 (or title)
+  and path — so notes from different screens stay attributable; they persist in
+  the site record, export as a `## Page notes` section in the brief, and travel
+  in the JSON.
 - **📋 Copy / ⬇ Save / 📂 Load** — Copy puts the markdown brief on the
   clipboard and, when there are screenshots, **also downloads their PNG files**
   — so pasting the brief into a chat is always followed by attachable files
