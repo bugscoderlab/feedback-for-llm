@@ -201,7 +201,16 @@
     '        var wrapped = t && typeof t === "object" ? t.type : null;' +
     '        var fn = typeof t === "function" ? t : typeof wrapped === "function" ? wrapped : null;' +
     "        var name = fn && (fn.displayName || fn.name);" +
-    "        if (name && /^[A-Z]/.test(name) && names[names.length - 1] !== name) names.push(name);" +
+    // Minified production builds name their components Ha, Y0, Panel$1 —
+    // they pass the capital-letter test but mean nothing to the agent, so a
+    // bare (non-displayName) name is dropped unless it looks like a real
+    // word: over 3 chars once a Rollup-style $N suffix is stripped, or one
+    // of the common short names below. An explicit displayName is trusted.
+    "        if (name && /^[A-Z]/.test(name)) {" +
+    "          var bare = fn.displayName ? name : name.replace(/\\$\\d+$/, \"\");" +
+    "          var SHORT_OK = { App:1, Nav:1, Box:1, Row:1, Col:1, Tab:1, Map:1, Img:1, Svg:1 };" +
+    "          if ((fn.displayName || bare.length > 3 || SHORT_OK[bare]) && names[names.length - 1] !== bare) names.push(bare);" +
+    "        }" +
     "      }" +
     "    } catch (e) { return Promise.resolve(null); }" +
     "    if (!names.length && !source && !frame) return Promise.resolve(null);" +
@@ -1264,9 +1273,9 @@
 
   /* React/Next.js detection. Component names come from the fiber walk in the
      page world (see REACT_PROBE_SRC above — Xray vision hides the fiber from
-     this world); dev builds carry the source file, production minifies names
-     into lowercase one-letters which the walk treats as "unknown" rather than
-     reporting garbage. Production apps opting in via a Babel plugin
+     this world); dev builds carry the source file. Production minifies names
+     (Ha, Y0, Panel$1) — those are dropped by the walk rather than reported
+     as garbage. Production apps opting in via a Babel plugin
      (data-component, data-inspector-*) are read here too — real DOM
      attributes, visible across worlds. Best-effort throughout: never break a
      pick on React internals. */

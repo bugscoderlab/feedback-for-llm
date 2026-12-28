@@ -497,12 +497,23 @@ const HARNESS_JS = `
     }
 
     // production minification mangles names to one-letters — those are
-    // garbage and must be reported as nothing, not shown.
+    // garbage and must be reported as nothing, not shown. Capitalized
+    // minified names (Ha, Y0, Vv$1) pass the letter test but are dropped too.
     click($("ffab-dr-pick"));
     click($("min-btn"));
     await sleep(30);
     check("minified production names are not reported",
       $("ffab-ap-ctx").textContent.indexOf("⚛") === -1,
+      $("ffab-ap-ctx").textContent);
+    click($("ffab-ap-cancel"));
+    await sleep(30);
+
+    // …but a genuinely short REAL name (Nav) survives the minified filter
+    click($("ffab-dr-pick"));
+    click($("shortname-btn"));
+    await sleep(30);
+    check("a real short component name is still reported",
+      $("ffab-ap-ctx").textContent.indexOf("⚛ Nav") !== -1,
       $("ffab-ap-ctx").textContent);
     click($("ffab-ap-cancel"));
     await sleep(30);
@@ -1390,6 +1401,7 @@ function harnessHtml() {
     <button id="react19-chunk-btn">React 19 chunk button</button>
     <button id="react19-nomap-btn">React 19 unmapped button</button>
     <button id="min-btn">Minified button</button>
+    <button id="shortname-btn">Short name button</button>
     <button id="data-btn" data-component="src/components/DataBtn.tsx">Data button</button>
   </div>
   <script>
@@ -1531,9 +1543,18 @@ function harnessHtml() {
       };
       r19u["__reactFiber$test"] = h19u;
       var mb = document.getElementById("min-btn");
+      function Ha() {}
+      function Y0() {}
+      function Vv$1() {}
       var mhost = { type: "button", memoizedProps: {}, return: null };
-      mhost.return = { type: t, memoizedProps: {}, return: { type: e, memoizedProps: {}, return: null } };
+      mhost.return = { type: Ha, memoizedProps: {}, return: { type: Y0, memoizedProps: {}, return: { type: Vv$1, memoizedProps: {}, return: { type: t, memoizedProps: {}, return: { type: e, memoizedProps: {}, return: null } } } } };
       mb["__reactFiber$test"] = mhost;
+      // shortname-btn: a genuinely short but REAL component name must survive
+      var sn = document.getElementById("shortname-btn");
+      var shost = { type: "button", memoizedProps: {}, return: null };
+      function Nav() {}
+      shost.return = { type: Nav, memoizedProps: {}, return: null };
+      sn["__reactFiber$test"] = shost;
     })();
   </script>
 <script>
